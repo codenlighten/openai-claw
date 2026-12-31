@@ -67,7 +67,10 @@ describe("non-interactive invocation", () => {
     // effect, so `claw` in a pipeline printed a component stack and nothing
     // about what to do instead.
     const { spawnSync } = await import("node:child_process");
-    const r = spawnSync(process.execPath, [cli], { input: "", encoding: "utf8" });
+    // Its own key and home, so the result does not depend on this machine's.
+    const env = { ...process.env, OPENAI_API_KEY: "x", HOME: fs.mkdtempSync(path.join(os.tmpdir(), "claw-tty-")) };
+    const r = spawnSync(process.execPath, [cli], { input: "", encoding: "utf8", env });
+    fs.rmSync(env.HOME, { recursive: true, force: true });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("not a TTY");
     expect(r.stderr).toContain("claw -p");
