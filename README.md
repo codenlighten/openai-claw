@@ -338,15 +338,17 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | Version | Theme | Highlights |
 |---|---|---|
 | 0.5.0 | Auditor Experience | `claw audit verify`, `claw identity`, reproducible demo fixtures |
-| **0.6.0** | MCP Attestation | per-MCP-tool provenance (`mcp_attach`, `mcp_tool_offered`, `mcpProvenance`) signed into the Merkle tree; strict-mode tool schemas + dispatch-layer arg validation |
-| 0.7.0 | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
-| 0.8.0 | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
+| 0.6.0 | MCP Attestation | per-MCP-tool provenance (`mcp_attach`, `mcp_tool_offered`, `mcpProvenance`) signed into the Merkle tree; strict-mode tool schemas + dispatch-layer arg validation |
+| 0.7.x | Hardening | stricter command approvals, project trust, dashboard on localhost only |
+| **0.8.0** | Current models | Responses API with reasoning across tool calls, GPT-6 defaults, trust and approval fixes, audits that accept every honest session |
+| next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
+| later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
 ---
 
 ## Differences from Claude Code
 
-- Powered by OpenAI's API, not Anthropic's — so no anthropic-prompt-caching, no extended thinking. Prompt caching is approximated via cache-friendly system prompts and tracked in cost accounting.
+- Powered by OpenAI's API, not Anthropic's — so prompt caching is OpenAI's automatic kind, helped by cache-friendly system prompts and tracked in cost accounting. Reasoning models reason between tool calls (`OPENAI_CLAW_REASONING_EFFORT`).
 - Web search defaults to scraping DuckDuckGo HTML (rate-limited and fragile); set `OPENAI_CLAW_SEARCH_PROVIDER=tavily` for production use.
 - Permission model is simplified — allowlist patterns support `Tool` or `Bash(prefix:*)`, but not full glob semantics.
 - **Auditability is the differentiator.** Claude Code logs to disk; openai-claw signs, Merkle-hashes, and Bitcoin-anchors.
