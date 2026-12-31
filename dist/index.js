@@ -151,9 +151,9 @@ async function main() {
         // Emit MCP-attach / tool-offer / per-server-consent leaves at session
         // start, so any subsequent MCP tool_call leaves have provenance in
         // front of them in the leaf sequence.
+        agent.recorder = attestor;
         attestor.recordMcpServers(getConnectedServers(), trust.trustMcp);
         const prepared = prepareUserMessage(promptArg, config);
-        attestor.recordUserPrompt(prepared.content);
         // The TUI lists what an @ref pulled in; one-shot dropped it, so a path in
         // pasted text could inline a file into the prompt with nothing shown.
         for (const a of prepared.attachments) {
@@ -189,7 +189,7 @@ async function main() {
         }
         catch { }
         if (savedId && attestor.enabled) {
-            const sidecar = await attestor.writeSidecar(savedId);
+            const sidecar = await attestor.writeSidecar(savedId, agent.conversation);
             if (sidecar) {
                 console.error(chalk.dim(`[attest] signed ${attestor.leafCount} leaf(s) → ${path.basename(sidecar)}`));
             }
@@ -218,6 +218,7 @@ async function main() {
         resumed: !!argv.continue,
         quietWhenNoIdentity: true,
     });
+    agent.recorder = sessionAttestor;
     sessionAttestor.recordMcpServers(getConnectedServers(), trust.trustMcp);
     if (argv.tui) {
         await startTui({ agent, config, permissions, sessionAttestor });
@@ -532,6 +533,9 @@ async function runVerifyCli(args) {
     if (report.mcp) {
         console.log(chalk.dim(`  mcp: ${report.mcp.serversSeen} server(s), ${report.mcp.toolCallsSignedWithProvenance} call(s) with structural provenance, ${report.mcp.toolCallsMissingProvenance} missing`));
     }
+    if (report.transcriptCoverage === "partial") {
+        console.log(chalk.yellow("  ! signed before claw 0.11 — message order and tool output were not compared"));
+    }
     for (const r of report.reasons)
         console.log(chalk.red(`  · ${r}`));
     process.exit(report.ok ? 0 : 1);
@@ -594,6 +598,9 @@ async function runAuditCli(args) {
     f("merkleRoot           ", "merkleRoot");
     f("ML-DSA-65 signature  ", "signature");
     f("sessionAlignment     ", "sessionAlignment");
+    if (report.transcriptCoverage === "partial") {
+        console.log(chalk.yellow("      signed before claw 0.11 — message order and tool output were not compared"));
+    }
     f("anchorDigest         ", "anchorDigest");
     f("mcpProvenance        ", "mcpProvenance");
     if (report.checks.mcpProvenance !== undefined) {

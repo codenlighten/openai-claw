@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
 import type { ClawConfig } from "../config.js";
-import type { AgentEvent } from "../agent.js";
-import type { ContentPart } from "../client.js";
+import type { AgentEvent, TranscriptRecorder } from "../agent.js";
+import type { ChatMessage } from "../client.js";
 import { Attestor } from "./attestor.js";
 import { loadIdentity } from "./identity.js";
 
@@ -33,7 +33,7 @@ export interface SessionAttestorOptions {
  * block as `saveSession`. Each call overwrites the sidecar, so the file on
  * disk always reflects the *cumulative* attestation up to the last save.
  */
-export class SessionAttestor {
+export class SessionAttestor implements TranscriptRecorder {
   private attestor: Attestor | null = null;
   /** MCP leaves to repeat when a new session starts in this process. */
   private mcp: Parameters<SessionAttestor["recordMcpServers"]> | null = null;
@@ -76,9 +76,12 @@ export class SessionAttestor {
     return this.attestor?.leafCount ?? 0;
   }
 
-  /** Pass the message as sent, attachments included: that is what gets saved. */
-  recordUserPrompt(content: string | ContentPart[]): void {
-    this.attestor?.record("user_prompt", { content });
+  message(m: ChatMessage, meta?: { isError?: boolean }): void {
+    this.attestor?.message(m, meta);
+  }
+
+  compacted(summary: string): void {
+    this.attestor?.compacted(summary);
   }
 
   /** The conversation was emptied: sign what follows as a new session. */
@@ -160,10 +163,10 @@ export class SessionAttestor {
    * file path on success, or null when no sidecar was written (because the
    * attestor isn't active or finalization failed).
    */
-  async writeSidecar(sessionId: string): Promise<string | null> {
+  async writeSidecar(sessionId: string, messages: ChatMessage[]): Promise<string | null> {
     if (!this.attestor) return null;
     try {
-      const attestation = await this.attestor.finalize(sessionId);
+      const attestation = await this.attestor.finalize(sessionId, messages);
       const sidecar = path.join(this.config.projectDir, "sessions", `${sessionId}.attest.json`);
       fs.writeFileSync(sidecar, JSON.stringify(attestation, null, 2));
       return sidecar;

@@ -40,9 +40,9 @@ describe("attestation round-trip", () => {
 
     const att = new Attestor(id);
     att.record("user_prompt", { content: "hi" });
-    att.onAgentEvent({ type: "tool_call", data: { name: "Read", input: { file_path: "/x" }, callId: "c1" } });
-    att.onAgentEvent({ type: "tool_result", data: { name: "Read", content: "ok", callId: "c1" } });
-    att.onAgentEvent({ type: "text", data: "done" });
+    att.message({ role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "Read", arguments: '{"file_path":"/x"}' } }] });
+    att.message({ role: "tool", name: "Read", content: "ok", tool_call_id: "c1" });
+    att.message({ role: "assistant", content: "done" });
     const attestation = await att.finalize("s1");
 
     expect(attestation.header.sessionId).toBe("s1");
