@@ -79,7 +79,7 @@ export async function runAutoPr(config, task, opts = {}) {
     // The worktree holds HEAD, not necessarily the files that were approved.
     const sameItems = sameProjectItems(config, wtDir);
     if (trust.trustHooks && !sameItems) {
-        console.error(chalk.yellow("[auto-pr] the committed .claw/ differs from the one you approved; ignoring its hooks, agents and skills"));
+        console.error(chalk.yellow("[auto-pr] the committed project settings, or scripts they use, differ from what you approved; ignoring the hooks, agents and skills"));
     }
     runConfig.trustProjectDefinitions = trust.trustDefinitions && sameItems;
     const hookRunner = new HookRunner(runConfig, { includeProject: trust.trustHooks && sameItems });

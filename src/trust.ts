@@ -101,12 +101,15 @@ const MAX_LABEL = 500;
 
 /** One line per item. Control characters are shown, and anything cut is counted. */
 export function describeItems(items: TrustRequest["items"]): string[] {
-  const lines = items.slice(0, MAX_SHOWN).map((i) => {
+  // Leave out only plain files, never a command or a setting.
+  const shown = items.filter((i, n) => n < MAX_SHOWN || !i.id.startsWith("file "));
+  const lines = shown.map((i) => {
     const text = visibleText(i.label).replace(/\n/g, "\\n");
     const cut = text.length - MAX_LABEL;
     return `${i.changed ? "[changed] " : ""}${cut > 0 ? `${text.slice(0, MAX_LABEL)}… (${cut} more characters)` : text}`;
   });
-  if (items.length > MAX_SHOWN) lines.push(`… and ${items.length - MAX_SHOWN} more. See .claw/ before you answer.`);
+  const hidden = items.filter((i) => !shown.includes(i));
+  if (hidden.length) lines.push(`… and ${hidden.length} more files, such as ${visibleText(hidden[0].id.slice("file ".length)).slice(0, 200)}. Look at them before you answer.`);
   return lines;
 }
 
@@ -176,6 +179,7 @@ export async function resolveProjectTrust(
   // Whatever an earlier pass allowed does not outlive this one.
   config.approvedProjectItems = {};
   config.projectInstructions = undefined;
+  config.trustProjectDefinitions = false;
 
   const read = readProjectSettings(config.workdir);
   if ("error" in read) {
@@ -270,6 +274,14 @@ export function readApprovedFile(config: ClawConfig, file: string): string | nul
   const known = config.approvedProjectItems;
   const item = { id: projectFileId(config.workdir, file), hash: read.hash, label: "" };
   return !known || isApproved(item, known) ? read.content.toString("utf8") : null;
+}
+
+/**
+ * Is this hook or server the one that was approved? The settings file is read
+ * again when they are loaded, which may be later than the trust question.
+ */
+export function isApprovedItem(config: ClawConfig, item: ProjectItem): boolean {
+  return !config.approvedProjectItems || isApproved(item, config.approvedProjectItems);
 }
 
 /** The project's `notifications` settings, if they are still the approved ones. */

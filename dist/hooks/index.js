@@ -1,10 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { hookItem } from "../project-items.js";
+import { isApprovedItem } from "../trust.js";
 export class HookRunner {
+    config;
     hooks = [];
     /** Project hooks run only in a project the user trusted, unless told otherwise. */
     constructor(config, opts = {}) {
+        this.config = config;
         this.hooks = loadHooks(config, opts.includeProject ?? config.trustProjectDefinitions === true);
     }
     async run(event, payload) {
@@ -27,6 +31,7 @@ export class HookRunner {
                 input: JSON.stringify(payload),
                 encoding: "utf8",
                 timeout: 30_000,
+                cwd: this.config.workdir,
             });
             outcomes.push({
                 exitCode: res.status ?? -1,
@@ -52,6 +57,8 @@ function loadHooks(config, includeProject) {
                 continue;
             for (const d of defs) {
                 if (!d?.command)
+                    continue;
+                if (s === projectSettings && !isApprovedItem(config, hookItem(event, d)))
                     continue;
                 if (d.matcher) {
                     try {

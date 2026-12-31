@@ -59,6 +59,7 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 - **Tools resolve paths against `ctx.config.workdir`, never `process.cwd()`.** `--workdir`, worktree subagents and `claw pr` run with a different workdir; resolving against the process directory let a relative path escape into the user's own checkout.
 - **Trust is given to content, not to a path.** Anything a project can use to run code, instruct the model or loosen permissions must be listed by `src/project-items.ts`, or a `git pull` can change it unseen. Definitions read later in the session go through `readApprovedFile`.
 - **Every transcript message goes through `Agent.append()` or `Agent.pushUser()`.** They hand it to the recorder, which signs it. A message pushed any other way makes an honest session fail its audit.
+- **Code that a hook or MCP server runs is part of its trust.** `src/hook-files.ts` finds the files a command names; in doubt it includes one. Anything that loads project hooks or servers checks each against `config.approvedProjectItems`.
 - **Project instructions come from `config.projectInstructions`, set by the trust gate.** Never read `CLAUDE.md`/`CLAW.md` from disk when building a prompt.
 - **Secret file names live in `src/secrets.ts`.** Read, Grep, the semantic index and worktree diffs all use that list.
 - **A tool that takes a path declares it in `paths()`.** The agent resolves links and asks when it leads outside the project (`src/access.ts`). Without `paths()` the check does not happen.

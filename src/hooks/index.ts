@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import type { ClawConfig } from "../config.js";
+import { hookItem } from "../project-items.js";
+import { isApprovedItem } from "../trust.js";
 
 export type HookEvent =
   | "PreToolUse"
@@ -30,7 +32,7 @@ interface HookOutcome {
 export class HookRunner {
   private hooks: HookDefinition[] = [];
   /** Project hooks run only in a project the user trusted, unless told otherwise. */
-  constructor(config: ClawConfig, opts: { includeProject?: boolean } = {}) {
+  constructor(private config: ClawConfig, opts: { includeProject?: boolean } = {}) {
     this.hooks = loadHooks(config, opts.includeProject ?? config.trustProjectDefinitions === true);
   }
 
@@ -52,6 +54,7 @@ export class HookRunner {
         input: JSON.stringify(payload),
         encoding: "utf8",
         timeout: 30_000,
+        cwd: this.config.workdir,
       });
       outcomes.push({
         exitCode: res.status ?? -1,
@@ -76,6 +79,7 @@ function loadHooks(config: ClawConfig, includeProject: boolean): HookDefinition[
       if (!Array.isArray(defs)) continue;
       for (const d of defs) {
         if (!d?.command) continue;
+        if (s === projectSettings && !isApprovedItem(config, hookItem(event, d))) continue;
         if (d.matcher) {
           try {
             new RegExp(d.matcher);

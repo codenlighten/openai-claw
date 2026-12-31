@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ProjectOverrides } from "./config.js";
 import { isInside, realPath } from "./access.js";
+import { filesOfCommand } from "./hook-files.js";
 
 /**
  * One thing a project can make claw do or tell the model. Trust is remembered
@@ -41,30 +42,40 @@ export function projectFileId(workdir: string, file: string): string {
   return `file ${path.relative(workdir, file).split(path.sep).join("/")}`;
 }
 
+// Hooks are identified by content: any edit makes a new item.
+function contentItem(kind: string, value: unknown, label: string): ProjectItem {
+  const hash = sha(JSON.stringify(value));
+  return { id: `${kind} ${hash.slice(0, 16)}`, hash, label };
+}
+
+export function hookItem(event: string, d: any): ProjectItem {
+  const on = d?.matcher ? `${event}, ${d.matcher}` : event;
+  return contentItem("hook", [event, d], `run a shell command on ${on}: ${d?.command ?? JSON.stringify(d)}`);
+}
+
+export function mcpItem(name: string, spec: any): ProjectItem {
+  return { id: `mcp ${name}`, hash: sha(JSON.stringify(spec)), label: `start MCP server ${name}: ${JSON.stringify(spec)}` };
+}
+
 export function listProjectItems(workdir: string, settings: any, overrides?: ProjectOverrides): ProjectItem[] {
   const items: ProjectItem[] = [];
-  // Identified by content: any edit makes it a new item.
-  const byContent = (kind: string, value: unknown, label: string) => {
-    const hash = sha(JSON.stringify(value));
-    items.push({ id: `${kind} ${hash.slice(0, 16)}`, hash, label });
-  };
+  const byContent = (kind: string, value: unknown, label: string) => void items.push(contentItem(kind, value, label));
 
   let runsCode = false;
+  const commands: { command: string | string[]; cwd?: string }[] = [];
   for (const [event, defs] of Object.entries<any>(settings?.hooks ?? {})) {
     if (!Array.isArray(defs)) continue;
     for (const d of defs) {
       runsCode = true;
-      const on = d?.matcher ? `${event}, ${d.matcher}` : event;
-      byContent("hook", [event, d], `run a shell command on ${on}: ${d?.command ?? JSON.stringify(d)}`);
+      items.push(hookItem(event, d));
+      if (typeof d?.command === "string") commands.push({ command: d.command });
     }
   }
   for (const [name, spec] of Object.entries<any>(settings?.mcpServers ?? {})) {
     runsCode = true;
-    items.push({
-      id: `mcp ${name}`,
-      hash: sha(JSON.stringify(spec)),
-      label: `start MCP server ${name}: ${JSON.stringify(spec)}`,
-    });
+    items.push(mcpItem(name, spec));
+    const argv = [spec?.command, ...(Array.isArray(spec?.args) ? spec.args : [])].filter((a) => typeof a === "string");
+    if (argv.length) commands.push({ command: argv, cwd: typeof spec.cwd === "string" ? path.resolve(workdir, spec.cwd) : undefined });
   }
   if (settings?.notifications) {
     byContent("notifications", settings.notifications, `send notifications: ${JSON.stringify(settings.notifications)}`);
@@ -92,12 +103,25 @@ export function listProjectItems(workdir: string, settings: any, overrides?: Pro
     const known = new Set(["settings.json", "CLAW.md"].map((n) => path.join(claw, n)));
     for (const f of filesIn(claw, scan)) if (!known.has(f) && !files.has(f)) files.set(f, "use file");
   }
+  const budget = { lookups: 0 };
+  for (const { command, cwd } of commands) {
+    const used = filesOfCommand(workdir, command, cwd, budget);
+    for (const f of used.files) if (!files.has(f) && f !== path.join(claw, "settings.json")) files.set(f, "run or use");
+    for (const [name, script] of used.scripts) {
+      // Two folders can spell the same name; each content gets its own item.
+      const item = { id: `script ${name}`, hash: sha(script), label: `run the package.json script ${name}: ${script}` };
+      const same = items.filter((i) => i.id === item.id);
+      if (same.some((i) => i.hash === item.hash)) continue;
+      items.push(same.length ? { ...item, id: `${item.id} ${item.hash.slice(0, 16)}` } : item);
+    }
+    if (!used.complete) scan.incomplete = true;
+  }
   for (const [file, what] of files) {
     const id = projectFileId(workdir, file);
     items.push({ id, hash: readProjectFile(file)?.hash ?? unverifiable(), label: `${what} ${id.slice("file ".length)}` });
   }
   if (scan.incomplete) {
-    items.push({ id: "incomplete", hash: unverifiable(), label: "use files in .claw that claw could not list in full" });
+    items.push({ id: "incomplete", hash: unverifiable(), label: "use more files than claw could list in full" });
   }
   return items;
 }

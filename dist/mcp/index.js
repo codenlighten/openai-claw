@@ -1,3 +1,5 @@
+import { mcpItem } from "../project-items.js";
+import { isApprovedItem } from "../trust.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -12,6 +14,10 @@ export function loadMcpServerSpecs(config, opts = {}) {
     const includeProject = opts.includeProject ?? config.trustProjectDefinitions === true;
     const user = readJson(path.join(config.homeDir, "settings.json"));
     const proj = includeProject ? readJson(path.join(config.workdir, ".claw", "settings.json")) : {};
+    // The file may have changed since the trust question was answered.
+    if (includeProject && proj.mcpServers) {
+        proj.mcpServers = Object.fromEntries(Object.entries(proj.mcpServers).filter(([n, s]) => isApprovedItem(config, mcpItem(n, s))));
+    }
     const projNames = Object.keys(proj.mcpServers ?? {});
     if (!includeProject && projNames.length > 0) {
         console.warn(`[claw] skipping ${projNames.length} project-level MCP server(s) (untrusted project): ${projNames.join(", ")}`);
@@ -22,7 +28,10 @@ export function loadMcpServerSpecs(config, opts = {}) {
     };
     return Object.entries(merged).map(([name, cfg]) => ({
         name,
-        config: cfg,
+        // A project's server means paths in that project, wherever claw was started.
+        config: projNames.includes(name) && cfg.type !== "http"
+            ? { ...cfg, cwd: path.resolve(config.workdir, cfg.cwd ?? ".") }
+            : cfg,
         scope: projNames.includes(name) ? "project" : "user",
     }));
 }
