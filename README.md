@@ -348,7 +348,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.7.x | Hardening | stricter command approvals, project trust, dashboard on localhost only |
 | 0.8.0 | Current models | Responses API with reasoning across tool calls, GPT-6 defaults, trust and approval fixes, audits that accept every honest session |
 | 0.9.0 | Trust and file access | project trust follows content, file tools ask before leaving the project, permission prompt fixes |
-| **0.10.0** | Instructions and secrets | project instructions need approval, secret files ask before being read and stay out of searches |
+| 0.10.0 | Instructions and secrets | project instructions need approval, secret files ask before being read and stay out of searches |
+| **0.11.0** | Full transcript audit | the audit covers tool output, message order and the system prompt; messages from slash commands are signed |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
