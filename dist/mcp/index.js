@@ -8,7 +8,8 @@ import { ok, err } from "../tools/types.js";
 import { computeFingerprint, buildServerEnv } from "./fingerprint.js";
 let connected = [];
 export function loadMcpServerSpecs(config, opts = {}) {
-    const includeProject = opts.includeProject ?? true;
+    // Fail closed: without a verdict from the trust gate, leave the project out.
+    const includeProject = opts.includeProject ?? config.trustProjectDefinitions === true;
     const user = readJson(path.join(config.homeDir, "settings.json"));
     const proj = includeProject ? readJson(path.join(config.workdir, ".claw", "settings.json")) : {};
     const projNames = Object.keys(proj.mcpServers ?? {});

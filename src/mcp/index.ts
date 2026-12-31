@@ -63,7 +63,8 @@ export function loadMcpServerSpecs(
   config: ClawConfig,
   opts: { includeProject?: boolean } = {}
 ): McpServerSpec[] {
-  const includeProject = opts.includeProject ?? true;
+  // Fail closed: without a verdict from the trust gate, leave the project out.
+  const includeProject = opts.includeProject ?? config.trustProjectDefinitions === true;
   const user = readJson(path.join(config.homeDir, "settings.json"));
   const proj = includeProject ? readJson(path.join(config.workdir, ".claw", "settings.json")) : {};
   const projNames = Object.keys(proj.mcpServers ?? {});

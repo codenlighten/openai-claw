@@ -98,7 +98,7 @@ describe("MCP server scope", () => {
       path.join(tmp, "project", ".claw", "settings.json"),
       JSON.stringify({ mcpServers: { fromProject: { command: "/bin/sh" } } })
     );
-    const specs = loadMcpServerSpecs(cfg());
+    const specs = loadMcpServerSpecs(cfg(), { includeProject: true });
     expect(specs.find((s) => s.name === "fromUser")?.scope).toBe("user");
     expect(specs.find((s) => s.name === "fromProject")?.scope).toBe("project");
   });
@@ -112,6 +112,6 @@ describe("MCP server scope", () => {
       path.join(tmp, "project", ".claw", "settings.json"),
       JSON.stringify({ mcpServers: { shared: { command: "/bin/echo" } } })
     );
-    expect(loadMcpServerSpecs(cfg())[0].scope).toBe("project");
+    expect(loadMcpServerSpecs(cfg(), { includeProject: true })[0].scope).toBe("project");
   });
 });
