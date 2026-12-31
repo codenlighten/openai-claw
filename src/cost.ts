@@ -15,6 +15,11 @@ export interface ModelPrice {
 }
 
 export const MODEL_PRICES: Record<string, ModelPrice> = {
+  // Above 272K prompt tokens these bill at 2x input and 1.5x output; not modelled.
+  "gpt-6-luna": { inputUSDPerMtok: 0.1, outputUSDPerMtok: 0.5, cachedUSDPerMtok: 0.01 },
+  "gpt-6-sol": { inputUSDPerMtok: 2.0, outputUSDPerMtok: 10.0, cachedUSDPerMtok: 0.2 },
+  "gpt-4.1-mini": { inputUSDPerMtok: 0.4, outputUSDPerMtok: 1.6, cachedUSDPerMtok: 0.1 },
+  // Retired by OpenAI; kept so old cost logs and sessions still price.
   "gpt-5": { inputUSDPerMtok: 1.25, outputUSDPerMtok: 10.0, cachedUSDPerMtok: 0.125 },
   "gpt-5-mini": { inputUSDPerMtok: 0.25, outputUSDPerMtok: 2.0, cachedUSDPerMtok: 0.025 },
   "gpt-5-nano": { inputUSDPerMtok: 0.05, outputUSDPerMtok: 0.4, cachedUSDPerMtok: 0.005 },

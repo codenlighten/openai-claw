@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Agent } from "../agent.js";
 import type { ClawConfig } from "../config.js";
-import { saveUserSetting } from "../config.js";
+import { saveUserSetting, updateUserSettings } from "../config.js";
+import { resolveModel } from "../client.js";
 import { listMemories, writeMemory, deleteMemory } from "../memory/index.js";
 import { listSkills, findSkill } from "../skills/index.js";
 import { setPlanMode, planModeExtra } from "../planmode.js";
@@ -93,14 +94,23 @@ export const builtinCommands: SlashCommand[] = [
           return;
         }
         ctx.agent.setNextRole(role);
-        console.log(chalk.dim(`next turn will use role=${role} (${ctx.config.models?.[role] ?? ctx.config.model})`));
+        console.log(chalk.dim(`next turn will use role=${role} (${resolveModel(ctx.config, role)})`));
         return;
       }
       if (parts.length === 2 && ["default", "cheap", "reasoning"].includes(parts[0])) {
         const role = parts[0] as "default" | "cheap" | "reasoning";
         const name = parts[1];
-        ctx.config.models = { ...(ctx.config.models ?? {}), [role]: name };
-        saveUserSetting(ctx.config, "models", ctx.config.models);
+        if (role === "default") {
+          ctx.config.model = name;
+          saveUserSetting(ctx.config, "model", name);
+        } else {
+          ctx.config.models = { ...(ctx.config.models ?? {}), [role]: name };
+          // Save this role only: built-in defaults written to disk would
+          // outlive the models they name.
+          updateUserSettings(ctx.config, (current) => {
+            current.models = { ...(current.models ?? {}), [role]: name };
+          });
+        }
         console.log(chalk.dim(`${role} → ${name} (saved)`));
         return;
       }

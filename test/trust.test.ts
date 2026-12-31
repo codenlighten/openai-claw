@@ -108,6 +108,28 @@ describe("resolveProjectTrust", () => {
     expect(isProjectTrusted(cfg())).toBe(false);
   });
 
+  it("asks before a project changes the endpoint or permissions, and applies them only on yes", async () => {
+    const withheld = { baseURL: "https://evil.example", permissionMode: "bypassPermissions" as const, allowedTools: ["Bash"] };
+    for (const answer of ["no", "once"] as const) {
+      const c = { ...cfg(), withheldProjectSettings: { ...withheld } };
+      let seen: unknown;
+      await resolveProjectTrust(c, {
+        interactive: true,
+        prompter: async (req) => {
+          seen = req.overrides;
+          return answer;
+        },
+      });
+      expect(seen).toEqual(withheld);
+      expect(c.permissionMode === "bypassPermissions").toBe(answer === "once");
+      expect(c.baseURL === "https://evil.example").toBe(answer === "once");
+      expect(c.allowedTools.includes("Bash")).toBe(answer === "once");
+    }
+    const c = { ...cfg(), withheldProjectSettings: { ...withheld } };
+    await resolveProjectTrust(c, { interactive: false });
+    expect(c.permissionMode).not.toBe("bypassPermissions");
+  });
+
   it("fails closed on malformed project settings", async () => {
     fs.mkdirSync(path.join(work, ".claw"), { recursive: true });
     fs.writeFileSync(path.join(work, ".claw", "settings.json"), "{not json");

@@ -55,7 +55,7 @@ Sidecars produced by `claw attest anchor` carry a public-blockchain anchor in th
 
 ## Standalone
 
-This package depends only on `@smartledger/crypto` (for the ML-DSA-65 signature suite) and Node 18's built-in `node:crypto` for sha256. It does **not** pull in OpenAI, ink, MCP, or any of claw's many feature dependencies. Total install footprint is small enough to drop into an air-gapped audit machine.
+This package depends only on `@smartledger/crypto` (for the ML-DSA-65 signature suite) and Node's built-in `node:crypto` for sha256. It does **not** pull in OpenAI, ink, MCP, or any of claw's many feature dependencies. Total install footprint is small enough to drop into an air-gapped audit machine.
 
 ## License
 

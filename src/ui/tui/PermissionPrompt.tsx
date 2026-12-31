@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import type { PendingPermission } from "./types.js";
+import { visibleText } from "../../permissions/index.js";
 
 export function PermissionPrompt({ pending }: { pending: PendingPermission }) {
   const [selected, setSelected] = useState(0);
@@ -27,11 +28,11 @@ export function PermissionPrompt({ pending }: { pending: PendingPermission }) {
         Permission required
       </Text>
       <Text>
-        Tool: <Text color="cyan">{pending.tool}</Text> ({pending.key})
+        Tool: <Text color="cyan">{pending.tool}</Text> ({visibleText(pending.key)})
       </Text>
       <Box marginTop={1} flexDirection="column">
         <Text dimColor>Input:</Text>
-        <Text>{truncate(JSON.stringify(pending.input, null, 2), 400)}</Text>
+        <Text>{describeInput(pending.tool, pending.input)}</Text>
       </Box>
       <Box marginTop={1} flexDirection="column">
         {choices.map((c, i) => (
@@ -47,6 +48,13 @@ export function PermissionPrompt({ pending }: { pending: PendingPermission }) {
   );
 }
 
+/** A shell command is shown whole: approving it means approving its tail too. */
+function describeInput(tool: string, input: unknown): string {
+  const command = (input as any)?.command;
+  if (tool === "Bash" && typeof command === "string") return visibleText(command);
+  return truncate(visibleText(JSON.stringify(input, null, 2) ?? ""), 400);
+}
+
 function truncate(s: string, n: number): string {
-  return s.length > n ? s.slice(0, n) + "\n…" : s;
+  return s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters)` : s;
 }

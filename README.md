@@ -2,7 +2,7 @@
 
 > **An auditable AI agent CLI.** Every tool action is recorded, signed with a post-quantum (NIST FIPS-204 ML-DSA-65) key, hashed into a deterministic Merkle tree, and optionally Bitcoin-timestamped via OpenTimestamps — independently verifiable by anyone with a small standalone audit-side package (~11 kB) and standards-compliant tooling (`ots verify`). No trust required in the runtime agent, the model provider, or the operator.
 
-A Claude-Code-style TypeScript CLI agent powered by OpenAI's `gpt-5-nano` (or any chat-completions-compatible model) — but the audit story is the actual product.
+A Claude-Code-style TypeScript CLI agent powered by OpenAI's `gpt-6-luna` (or any chat-completions-compatible model) — but the audit story is the actual product.
 
 ```
 $ claw audit verify session.attest.json --proofs ./proofs
@@ -221,25 +221,29 @@ Optional environment overrides:
 
 | Variable | Purpose |
 | -------- | ------- |
-| `OPENAI_CLAW_MODEL` | Model to use (default `gpt-5-nano`) |
+| `OPENAI_CLAW_MODEL` | Model to use (default `gpt-6-luna`) |
 | `OPENAI_BASE_URL` | Alternative API base (Azure, vLLM, OpenRouter, …) |
 | `OPENAI_CLAW_SEARCH_PROVIDER` | `duckduckgo` (default) or `tavily` |
 | `TAVILY_API_KEY` | API key for Tavily web search |
 | `OPENAI_CLAW_MCP_ENV_PASSTHROUGH` | Extra env var names to expose to MCP servers (comma-separated) |
 | `OPENAI_CLAW_STRICT_TOOLS` | Set to `0` to disable strict-mode tool schemas |
 
-Persistent settings live in `~/.openai-claw/settings.json` and (per project) `<workdir>/.claw/settings.json`. Project settings win.
+Persistent settings live in `~/.openai-claw/settings.json` and (per project) `<workdir>/.claw/settings.json`. Project settings win, but three of them wait for the trust prompt: `baseURL`, `permissionMode` and `allowedTools`.
+
+From a `.env` in the working directory, claw reads only `OPENAI_API_KEY`, `OPENAI_CLAW_MODEL`, `OPENAI_CLAW_STRICT_TOOLS`, `OPENAI_CLAW_SEARCH_PROVIDER` and `TAVILY_API_KEY`, plus `OPENAI_BASE_URL` once the project is trusted. Put anything else in your shell or `~/.openai-claw/.env`.
 
 ## Security model
 
 What the sandbox actually is, so you can judge it:
 
-- **Tool permissions.** Rules match a *key*: `Read`, `Bash(npm:*)`, `WebFetch(example.com)`. A shell command carrying an operator (`;`, `&&`, `|`, backticks, `$( )`, redirection) never gets a reusable prefix key — it is keyed exactly and re-prompts every time, so approving `git status` cannot also approve `git status; curl … | sh`. Deny rules are checked against *every* command in a chain and against the command's basename, so `Bash(rm:*)` also stops `/bin/rm`.
+- **Tool permissions.** Rules match a *key*: `Read`, `Bash(npm:*)`, `WebFetch(example.com)`. A reusable `Bash(x:*)` key is minted only for a command line that claw can read in full and that runs one plainly-named program. Chains, substitutions, redirections, `VAR=… cmd`, wrappers such as `env`, `sudo` and `bash -c`, and anything it cannot parse are keyed to that exact command and prompt again when they change. The program's path is part of the key, so approving `git` does not approve `./git`.
+- **Deny rules are a guardrail, not a sandbox.** `Bash(rm:*)` is tested against every program a command line visibly starts, including inside `bash -c '…'`, `$( )`, `xargs` and `find -exec`. If a line cannot be read in full, a blanket `Bash` allow does not cover it while `Bash(…)` deny rules exist: claw asks, and a run with nobody to ask refuses. A script, a Makefile or `python -c` can still run a denied program.
+- **WebFetch approval is per host.** A redirect to a different host is reported to the model, not followed, so it needs its own approval.
 - **MCP subprocesses get a filtered environment.** Only what a server needs to run (`PATH`, `HOME`, locale, …) plus whatever its own `env` block declares. `OPENAI_API_KEY` and everything else in your shell is withheld; widen it deliberately with `OPENAI_CLAW_MCP_ENV_PASSTHROUGH`.
-- **Project-level hooks and MCP servers need trust.** The first run in a directory that declares them prompts; the answer is remembered in `trustedProjects`. Non-interactive runs deny.
+- **Project-level hooks, MCP servers, endpoint and permission settings need trust.** A cloned repository could otherwise redirect your API key or switch off prompts. The first run in a directory that declares them prompts; the answer is remembered in `trustedProjects`. Non-interactive runs deny.
 - **Plugin MCP servers need a second, explicit step.** `claw install` never registers them — it prints what they would run. `claw plugins trust <name>` registers them, `claw plugins untrust <name>` removes them. This is separate because plugin servers land in *user* settings and so apply to every project.
 - **A project cannot write to your system prompt without consent.** `.claw/agents/*.md` and `.claw/skills/*/SKILL.md` are loaded only after the trust prompt — an agent definition's description otherwise reaches the model through the Task tool catalog before you type anything.
-- **The dashboard binds loopback only.** It serves whole transcripts with no authentication.
+- **The dashboard binds loopback only.** It serves whole transcripts with no authentication. It answers only to `localhost`, an IP address or the host you configured, which blocks DNS rebinding from a website.
 
 Not in scope: claw does not sandbox the filesystem or network of the commands you approve. Approving a command runs it with your privileges.
 
@@ -271,7 +275,7 @@ A typical interactive turn looks like:
 
 Fixed: `cosole` → `console` on line 42.
 
-● openai-claw model=gpt-5-nano tokens=4127 $0.0003
+● openai-claw model=gpt-6-luna tokens=4127 $0.0003
 ```
 
 Parallel tool calls (e.g. reading ten files at once), background bash shells, slash commands (`/sessions`, `/fork`, `/index`, `/review`, …), and persistent sessions all work as you'd expect.

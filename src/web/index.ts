@@ -1,4 +1,6 @@
 import http from "node:http";
+import { isIP } from "node:net";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import chalk from "chalk";
@@ -54,6 +56,9 @@ const INDEX_HTML = `<!doctype html>
   }
   for (const t of tabs) $("#tab-" + t).addEventListener("click", () => setActive(t));
 
+  // Session text, model names and eval output are data, never markup.
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
   async function fetchJSON(url) { const r = await fetch(url); return r.json(); }
 
   const meta = await fetchJSON("/api/meta");
@@ -94,18 +99,18 @@ const INDEX_HTML = `<!doctype html>
     const tb = $("#sb");
     for (const s of sessions) {
       const tr = document.createElement("tr");
-      tr.innerHTML = '<td><a href="#" data-id="' + s.id + '">' + s.id.slice(0, 24) + '…</a></td>' +
-        '<td class="dim">' + s.savedAt + '</td>' +
-        '<td class="num">' + s.messageCount + '</td>' +
-        '<td>' + (s.preview || "") + '</td>';
+      tr.innerHTML = '<td><a href="#" data-id="' + esc(s.id) + '">' + esc(String(s.id).slice(0, 24)) + '…</a></td>' +
+        '<td class="dim">' + esc(s.savedAt) + '</td>' +
+        '<td class="num">' + esc(s.messageCount) + '</td>' +
+        '<td>' + esc(s.preview) + '</td>';
       tr.querySelector("a").addEventListener("click", async (e) => {
         e.preventDefault();
-        const data = await fetchJSON("/api/sessions/" + s.id);
+        const data = await fetchJSON("/api/sessions/" + encodeURIComponent(s.id));
         const lines = (data.messages || []).map((m) => {
           const c = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
           return "[" + m.role + (m.name ? ":" + m.name : "") + "] " + (c || "").slice(0, 2000);
         });
-        $("#detail").innerHTML = '<h3>' + s.id + '</h3><pre class="session">' + lines.join("\\n\\n").replace(/[<>&]/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;"}[c])) + '</pre>';
+        $("#detail").innerHTML = '<h3>' + esc(s.id) + '</h3><pre class="session">' + esc(lines.join("\\n\\n")) + '</pre>';
       });
       tb.appendChild(tr);
     }
@@ -115,9 +120,9 @@ const INDEX_HTML = `<!doctype html>
     const cost = await fetchJSON("/api/cost");
     if (!cost.entries.length) { main.innerHTML = '<p class="dim">(no cost log yet)</p>'; return; }
     let html = '<h3>By day</h3><table><thead><tr><th>date</th><th class="num">cost</th><th class="num">tokens</th><th class="num">turns</th></tr></thead><tbody>';
-    for (const d of cost.byDay) html += '<tr><td>' + d.date + '</td><td class="num">$' + d.costUSD.toFixed(4) + '</td><td class="num">' + d.tokens + '</td><td class="num">' + d.turns + '</td></tr>';
+    for (const d of cost.byDay) html += '<tr><td>' + esc(d.date) + '</td><td class="num">$' + d.costUSD.toFixed(4) + '</td><td class="num">' + esc(d.tokens) + '</td><td class="num">' + esc(d.turns) + '</td></tr>';
     html += '</tbody></table><h3>By model</h3><table><thead><tr><th>model</th><th class="num">cost</th><th class="num">tokens</th><th class="num">turns</th></tr></thead><tbody>';
-    for (const m of cost.byModel) html += '<tr><td>' + m.model + '</td><td class="num">$' + m.costUSD.toFixed(4) + '</td><td class="num">' + m.tokens + '</td><td class="num">' + m.turns + '</td></tr>';
+    for (const m of cost.byModel) html += '<tr><td>' + esc(m.model) + '</td><td class="num">$' + m.costUSD.toFixed(4) + '</td><td class="num">' + esc(m.tokens) + '</td><td class="num">' + esc(m.turns) + '</td></tr>';
     html += '</tbody></table>';
     main.innerHTML = html;
   }
@@ -125,11 +130,11 @@ const INDEX_HTML = `<!doctype html>
   async function renderEvals() {
     const evals = await fetchJSON("/api/evals");
     if (!evals || !evals.results) { main.innerHTML = '<p class="dim">(no eval report — run npm run eval first)</p>'; return; }
-    let html = '<p>' + evals.passed + '/' + evals.cases + ' passed at ' + evals.ranAt + ' (total $' + (evals.totalCostUSD || 0).toFixed(4) + ')</p>';
+    let html = '<p>' + esc(evals.passed) + '/' + esc(evals.cases) + ' passed at ' + esc(evals.ranAt) + ' (total $' + (evals.totalCostUSD || 0).toFixed(4) + ')</p>';
     html += '<table><thead><tr><th>id</th><th>status</th><th class="num">turns</th><th class="num">ms</th><th class="num">cost</th><th>failures</th></tr></thead><tbody>';
     for (const r of evals.results) {
       const status = r.passed ? '<span style="color:#c3e88d">✓</span>' : '<span style="color:#ff5370">✗</span>';
-      html += '<tr><td>' + r.id + '</td><td>' + status + '</td><td class="num">' + r.turns + '</td><td class="num">' + r.durationMs + '</td><td class="num">$' + (r.costUSD || 0).toFixed(4) + '</td><td class="dim">' + (r.failures || []).join("; ") + '</td></tr>';
+      html += '<tr><td>' + esc(r.id) + '</td><td>' + status + '</td><td class="num">' + esc(r.turns) + '</td><td class="num">' + esc(r.durationMs) + '</td><td class="num">$' + (r.costUSD || 0).toFixed(4) + '</td><td class="dim">' + esc((r.failures || []).join("; ")) + '</td></tr>';
     }
     html += '</tbody></table>';
     main.innerHTML = html;
@@ -140,13 +145,42 @@ const INDEX_HTML = `<!doctype html>
 </script>
 </body></html>`;
 
+// Only the page's own script may run, even if some text escapes escaping.
+const SCRIPT = INDEX_HTML.slice(INDEX_HTML.indexOf("<script>") + 8, INDEX_HTML.indexOf("</script>"));
+const CSP = [
+  "default-src 'none'",
+  "connect-src 'self'",
+  "style-src 'unsafe-inline'",
+  `script-src 'sha256-${createHash("sha256").update(SCRIPT, "utf8").digest("base64")}'`,
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/**
+ * Loopback binding does not stop DNS rebinding: a website can point its own
+ * name at 127.0.0.1 and read the API as same-origin. Such a request carries
+ * that name in Host, so accept only localhost, IP literals and the host the
+ * operator chose.
+ */
+function isAllowedHost(header: string | undefined, configured?: string): boolean {
+  if (!header) return false;
+  let name: string;
+  try {
+    name = new URL(`http://${header}`).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+  return name === "localhost" || isIP(name) !== 0 || name === configured?.toLowerCase();
+}
+
 function sendJson(res: http.ServerResponse, data: unknown, status = 200): void {
-  res.writeHead(status, { "Content-Type": "application/json" });
+  res.writeHead(status, { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff" });
   res.end(JSON.stringify(data));
 }
 
 function sendHtml(res: http.ServerResponse, html: string): void {
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CSP });
   res.end(html);
 }
 
@@ -154,8 +188,13 @@ function sendHtml(res: http.ServerResponse, html: string): void {
  * Build the dashboard's HTTP server without listening. Exported so callers
  * (and tests) can choose the port and interface.
  */
-export function createDashboardServer(config: ClawConfig, port = 0): http.Server {
+export function createDashboardServer(config: ClawConfig, port = 0, host?: string): http.Server {
   return http.createServer((req, res) => {
+    if (!isAllowedHost(req.headers.host, host)) {
+      res.writeHead(403);
+      res.end("forbidden host");
+      return;
+    }
     const url = new URL(req.url || "/", `http://localhost:${port}`);
     try {
       if (url.pathname === "/") return sendHtml(res, INDEX_HTML);
@@ -203,7 +242,7 @@ export async function startDashboard(
   opts: { host?: string } = {}
 ): Promise<void> {
   const host = opts.host ?? "127.0.0.1";
-  const server = createDashboardServer(config, port);
+  const server = createDashboardServer(config, port, host);
   await new Promise<void>((resolve) => server.listen(port, host, () => resolve()));
   console.error(chalk.green(`dashboard listening on http://${host}:${port}`));
   console.error(chalk.dim("Ctrl-C to stop"));

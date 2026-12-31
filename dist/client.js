@@ -1,5 +1,9 @@
 import OpenAI from "openai";
 export function resolveModel(config, role = "default") {
+    // `model` is what --model, OPENAI_CLAW_MODEL and /model set, so it is the
+    // default role. A `models.default` entry used to shadow all three.
+    if (role === "default")
+        return config.model;
     return config.models?.[role] ?? config.model;
 }
 /**
@@ -56,6 +60,15 @@ function makeNullable(schema) {
     }
     return out;
 }
+/**
+ * GPT-6 Luna and Sol accept function tools on Chat Completions only with
+ * reasoning off (developers.openai.com/api/docs/models/gpt-6-luna). Reasoning
+ * together with tools needs the Responses API. Compatible servers with other
+ * model names never see the parameter.
+ */
+export function needsReasoningOff(model) {
+    return /^gpt-6-(luna|sol)(-|$)/.test(model);
+}
 export class FriendlyApiError extends Error {
     retryable;
     constructor(message, retryable) {
@@ -72,7 +85,7 @@ function classifyError(e) {
         return new FriendlyApiError("OpenAI rejected the API key (401). Check OPENAI_API_KEY in your .env or environment.", false);
     }
     if (status === 404) {
-        return new FriendlyApiError(`Model not found (404). Check that the model name is correct: ${msg}`, false);
+        return new FriendlyApiError(`Model not found (404): ${msg}\nIf the model was retired, choose another with --model, OPENAI_CLAW_MODEL or "model" in settings.json.`, false);
     }
     if (status === 429) {
         return new FriendlyApiError(`Rate limited (429). ${msg}`, true);
@@ -144,6 +157,8 @@ export class OpenAIClient {
             tools: toolDefs.length > 0 ? toolDefs : undefined,
             tool_choice: toolDefs.length > 0 ? "auto" : undefined,
         };
+        if (toolDefs.length > 0 && needsReasoningOff(model))
+            body.reasoning_effort = "none";
         if (this.config.temperature !== undefined)
             body.temperature = this.config.temperature;
         if (this.config.maxTokens !== undefined)

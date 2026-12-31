@@ -247,3 +247,24 @@ describe("line endings", () => {
     expect(fs.readFileSync(fp, "utf8")).toBe("a\r\nhello\r\nc\r\n");
   });
 });
+
+describe("Read ranges", () => {
+  it("never makes a file with content look empty", async () => {
+    const p = path.join(tmp, "range.txt");
+    fs.writeFileSync(p, "first\nsecond\n");
+    for (const range of [{ offset: 0 }, { offset: 0, limit: 20 }, { offset: -5 }, { limit: 0 }, { offset: 1 }]) {
+      const r = await readTool.run({ file_path: p, ...range }, ctx());
+      expect(r.content).toContain("     1\tfirst");
+      expect(r.content).toContain("     2\tsecond");
+    }
+    const past = await readTool.run({ file_path: p, offset: 99 }, ctx());
+    expect(past.isError).toBe(true);
+    expect(past.content).toContain("past the end");
+  });
+
+  it("says so when a file really is empty", async () => {
+    const p = path.join(tmp, "empty.txt");
+    fs.writeFileSync(p, "");
+    expect((await readTool.run({ file_path: p, offset: 0 }, ctx())).content).toBe("(file is empty)");
+  });
+});

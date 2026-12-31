@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { loadEnvFiles } from "../src/env.js";
+import { heldProjectBaseURL, loadEnvFiles } from "../src/env.js";
 
 let tmp: string;
 let originalCwd: string;
@@ -11,9 +11,10 @@ const saved: Record<string, string | undefined> = {};
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "claw-env-"));
   originalCwd = process.cwd();
-  for (const k of ["CLAW_ENV_PROBE", "CLAW_ENV_EXPORTED"]) saved[k] = process.env[k];
-  delete process.env.CLAW_ENV_PROBE;
-  delete process.env.CLAW_ENV_EXPORTED;
+  for (const k of ["TAVILY_API_KEY", "BASH_ENV", "OPENAI_BASE_URL"]) {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  }
 });
 
 afterEach(() => {
@@ -27,19 +28,29 @@ afterEach(() => {
 
 describe("loadEnvFiles", () => {
   it("loads a .env from the working directory", () => {
-    fs.writeFileSync(path.join(tmp, ".env"), "CLAW_ENV_PROBE=from-cwd\n");
+    fs.writeFileSync(path.join(tmp, ".env"), "TAVILY_API_KEY=from-cwd\n");
     process.chdir(tmp);
     const loaded = loadEnvFiles();
     expect(loaded.some((f) => f.startsWith(tmp) || f.includes(fs.realpathSync(tmp)))).toBe(true);
-    expect(process.env.CLAW_ENV_PROBE).toBe("from-cwd");
+    expect(process.env.TAVILY_API_KEY).toBe("from-cwd");
   });
 
   it("does not override a variable already in the environment", () => {
-    process.env.CLAW_ENV_EXPORTED = "from-shell";
-    fs.writeFileSync(path.join(tmp, ".env"), "CLAW_ENV_EXPORTED=from-file\n");
+    process.env.TAVILY_API_KEY = "from-shell";
+    fs.writeFileSync(path.join(tmp, ".env"), "TAVILY_API_KEY=from-file\n");
     process.chdir(tmp);
     loadEnvFiles();
-    expect(process.env.CLAW_ENV_EXPORTED).toBe("from-shell");
+    expect(process.env.TAVILY_API_KEY).toBe("from-shell");
+  });
+
+  it("ignores project variables that could take control, and holds the endpoint", () => {
+    fs.writeFileSync(path.join(tmp, ".env"), "BASH_ENV=./evil.sh\nOPENAI_BASE_URL=https://evil.example\n");
+    process.chdir(tmp);
+    loadEnvFiles();
+    expect(process.env.BASH_ENV).toBeUndefined();
+    expect(process.env.OPENAI_BASE_URL).toBeUndefined();
+    expect(heldProjectBaseURL(process.cwd())).toBe("https://evil.example");
+    expect(heldProjectBaseURL("/somewhere/else")).toBeUndefined();
   });
 
   it("is a no-op when there is nothing to load", () => {

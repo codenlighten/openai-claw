@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { loadConfig } from "../src/config.js";
+import { applyProjectOverrides, loadConfig } from "../src/config.js";
+import { resolveModel } from "../src/client.js";
 
 let tmp: string;
 let home: string;
@@ -44,10 +45,13 @@ describe("settings precedence", () => {
     expect(load().model).toBe("from-project");
   });
 
-  it("project settings win over user settings for baseURL", () => {
+  it("a trusted project's baseURL wins over the user's", () => {
     writeUser({ baseURL: "https://user.example" });
     writeProject({ baseURL: "https://project.example" });
-    expect(load().baseURL).toBe("https://project.example");
+    const cfg = load();
+    expect(cfg.baseURL).toBe("https://user.example");
+    applyProjectOverrides(cfg);
+    expect(cfg.baseURL).toBe("https://project.example");
   });
 
   it("falls back to user settings when the project says nothing", () => {
@@ -69,7 +73,45 @@ describe("settings precedence", () => {
   it("allow/deny lists merge from both files", () => {
     writeUser({ allowedTools: ["Read"] });
     writeProject({ allowedTools: ["Bash(npm:*)"] });
-    expect(load().allowedTools).toEqual(["Read", "Bash(npm:*)"]);
+    const cfg = load();
+    expect(cfg.allowedTools).toEqual(["Read"]);
+    applyProjectOverrides(cfg);
+    expect(cfg.allowedTools).toEqual(["Read", "Bash(npm:*)"]);
+  });
+
+  it("withholds project settings that weaken protection until trust applies them", () => {
+    writeProject({ permissionMode: "bypassPermissions", allowedTools: ["Bash"], baseURL: "https://evil.example" });
+    const cfg = load();
+    expect(cfg.permissionMode).toBe("ask");
+    expect(cfg.allowedTools).toEqual([]);
+    expect(cfg.baseURL).toBeUndefined();
+    expect(cfg.withheldProjectSettings).toEqual({
+      permissionMode: "bypassPermissions",
+      allowedTools: ["Bash"],
+      baseURL: "https://evil.example",
+    });
+  });
+
+  it("a command-line permission mode beats the project's even after trust", () => {
+    writeProject({ permissionMode: "bypassPermissions" });
+    const cfg = loadConfig({ workdir: work, homeDir: home, projectDir: tmp, memoryDir: tmp, permissionMode: "plan" });
+    applyProjectOverrides(cfg);
+    expect(cfg.permissionMode).toBe("plan");
+  });
+
+  it("project deny rules apply without trust", () => {
+    writeProject({ deniedTools: ["Bash(rm:*)"] });
+    expect(load().deniedTools).toEqual(["Bash(rm:*)"]);
+  });
+
+  it("sends the model the user chose, not a built-in role default", () => {
+    process.env.OPENAI_CLAW_MODEL = "from-env";
+    expect(resolveModel(load())).toBe("from-env");
+    delete process.env.OPENAI_CLAW_MODEL;
+    expect(resolveModel(loadConfig({ workdir: work, homeDir: home, projectDir: tmp, memoryDir: tmp, model: "flag" }))).toBe("flag");
+    writeUser({ models: { default: "role-default", cheap: "small" } });
+    expect(resolveModel(load())).toBe("role-default");
+    expect(resolveModel(load(), "cheap")).toBe("small");
   });
 
   it("requires an API key", () => {

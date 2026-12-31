@@ -1,7 +1,7 @@
 {
   "name": "@smartledger.technology/openai-claw",
   "version": "0.7.3",
-  "description": "A Claude Code clone powered by OpenAI gpt-5-nano",
+  "description": "A Claude Code clone powered by OpenAI models",
   "author": "Gregory J. Ward <codenlighten1@gmail.com> (CTO, SmartLedger.Technology)",
   "license": "MIT",
   "repository": {
@@ -39,7 +39,7 @@
     "eval": "tsx src/eval/cli.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.25.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@smartledger.technology/openai-claw-verify": "^0.5.0",
     "@smartledger/crypto": "^3.0.0",
     "chalk": "^5.3.0",
@@ -48,18 +48,17 @@
     "dotenv": "^17.2.3",
     "fast-glob": "^3.3.2",
     "gray-matter": "^4.0.3",
-    "html-to-text": "^9.0.5",
+    "html-to-text": "^10.0.1",
     "ink": "^5.2.1",
     "ink-spinner": "^5.0.0",
     "ink-text-input": "^6.0.0",
     "marked": "^15.0.12",
     "marked-terminal": "^7.3.0",
-    "minimatch": "^10.1.1",
-    "openai": "^4.77.0",
+    "minimatch": "^11.0.31",
+    "openai": "^6.49.0",
     "pdf-parse": "^2.4.5",
     "react": "^18.3.1",
-    "yargs": "^17.7.2",
-    "zod": "^3.23.8"
+    "yargs": "^17.7.2"
   },
   "devDependencies": {
     "@types/diff": "^5.2.1",
@@ -72,7 +71,7 @@
     "vitest": "^4.0.16"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   },
   "files": [
     "dist",

@@ -20,8 +20,8 @@ export const editTool = {
         },
         required: ["file_path", "old_string", "new_string"],
     },
-    async run(input) {
-        const fp = path.resolve(input.file_path);
+    async run(input, ctx) {
+        const fp = path.resolve(ctx.config.workdir, input.file_path);
         if (!fs.existsSync(fp))
             return err(`File does not exist: ${fp}`);
         if (input.old_string === input.new_string)
@@ -56,7 +56,7 @@ export const editTool = {
         }
         const finalText = usesCRLF ? updated.replace(/\n/g, "\r\n") : updated;
         fs.writeFileSync(fp, finalText, "utf8");
-        const patch = createPatch(path.relative(process.cwd(), fp), original, finalText, "", "");
+        const patch = createPatch(path.relative(ctx.config.workdir, fp), original, finalText, "", "");
         return { content: summary, display: patch };
     },
     preview: (input) => `Edit ${input.file_path}`,

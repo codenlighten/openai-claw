@@ -4,7 +4,7 @@ When working inside this repo, follow these conventions and shortcuts. (This fil
 
 ## What this project is
 
-A TypeScript reimplementation of Anthropic's Claude Code, but powered by OpenAI's chat-completions API (`gpt-5-nano` by default, configurable). Mirrors most of Claude Code's surface: agent loop, tool calls, REPL, ink TUI, permission prompts, subagents, plan mode, hooks, skills, persistent memory, session save/resume, MCP support, image input.
+A TypeScript reimplementation of Anthropic's Claude Code, but powered by OpenAI's chat-completions API (`gpt-6-luna` by default, configurable). Mirrors most of Claude Code's surface: agent loop, tool calls, REPL, ink TUI, permission prompts, subagents, plan mode, hooks, skills, persistent memory, session save/resume, MCP support, image input.
 
 ## Codebase layout
 
@@ -52,11 +52,13 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 
 - `.env` — `OPENAI_API_KEY`, optional `OPENAI_CLAW_MODEL`. Also loaded from `~/.openai-claw/.env`.
 - `~/.openai-claw/settings.json` — user-level defaults (model, permissionMode, allowedTools/deniedTools, mcpServers, hooks, `trustedProjects`).
-- `<workdir>/.claw/settings.json` — per-project overrides (same shape, wins over user-level, including `model` and `baseURL`). **Hooks and MCP servers defined here require explicit trust** — the first run prompts and persists the workdir into `trustedProjects`. Non-interactive runs, and a settings file that fails to parse, default to deny.
+- `<workdir>/.claw/settings.json` — per-project overrides (same shape, wins over user-level, including `model`). **Hooks, MCP servers, `baseURL`, `permissionMode` and `allowedTools` defined here require explicit trust** — the first run prompts and persists the workdir into `trustedProjects`. Non-interactive runs, and a settings file that fails to parse, default to deny.
 
 ## Security invariants — don't regress these
 
-- **A `:*` permission key is a reusable grant.** `describeKeys()` may only mint one for a command that cannot run a second program. Anything with a shell operator gets an exact `Bash(chain:…)` key.
+- **Tools resolve paths against `ctx.config.workdir`, never `process.cwd()`.** `--workdir`, worktree subagents and `claw pr` run with a different workdir; resolving against the process directory let a relative path escape into the user's own checkout.
+- **Nothing from the working directory may redirect the API key, loosen permissions or set process variables before trust.** `loadConfig()` parks such settings in `withheldProjectSettings`; `loadEnvFiles()` takes only an allowlist. Both fail closed for an entry point that never resolves trust.
+- **A `:*` permission key is a reusable grant.** `src/permissions/shell.ts` may only call a command reusable when it understood the whole line and it runs one plainly-named program. Anything else gets an exact `Bash(chain:…)` key. When adding syntax, fail towards "not reusable" and "opaque".
 - **Deny rules are checked against every command in a chain**, not just the first.
 - **MCP servers get a filtered environment** (`buildServerEnv` in `src/mcp/fingerprint.ts`). Never hand a subprocess `process.env`.
 - **Plugin MCP servers are not registered on install.** They land in *user* settings, which no project trust gate covers, so they need `claw plugins trust <name>`.
@@ -75,4 +77,4 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 
 ## What I am
 
-A `gpt-5-nano`-powered assistant working on a project that reimplements an Anthropic-powered assistant. When the user asks for features that exist in real Claude Code, they want them reimplemented here in TypeScript — not just described.
+A `gpt-6-luna`-powered assistant working on a project that reimplements an Anthropic-powered assistant. When the user asks for features that exist in real Claude Code, they want them reimplemented here in TypeScript — not just described.
