@@ -30,6 +30,7 @@ export function PermissionPrompt({ pending }) {
             " (",
             visibleText(pending.key),
             ")"),
+        pending.note && React.createElement(Text, { color: "yellow" }, visibleText(pending.note)),
         React.createElement(Box, { marginTop: 1, flexDirection: "column" },
             React.createElement(Text, { dimColor: true }, "Input:"),
             React.createElement(Text, null, describeInput(pending.tool, pending.input))),

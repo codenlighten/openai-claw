@@ -9,6 +9,7 @@ export const writeTool: Tool<{ file_path: string; content: string }> = {
     "Write contents to a file. Creates the file if missing, overwrites if it exists. Use absolute paths. For modifying existing files, prefer the Edit tool instead — it only sends the diff.",
   needsPermission: true,
   mutates: true,
+  paths: (input) => [{ path: input.file_path, write: true }],
   parameters: {
     type: "object",
     properties: {

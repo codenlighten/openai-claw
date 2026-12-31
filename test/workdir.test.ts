@@ -19,7 +19,7 @@ beforeEach(() => {
   work = fs.mkdtempSync(path.join(os.tmpdir(), "claw-workdir-"));
   fs.mkdirSync(path.join(work, "sub"));
   fs.writeFileSync(path.join(work, "sub", "a.txt"), "needle\n");
-  ctx = { config: { workdir: work } } as ToolContext;
+  ctx = { config: { workdir: work, homeDir: work, memoryDir: work } } as ToolContext;
 });
 afterEach(() => fs.rmSync(work, { recursive: true, force: true }));
 

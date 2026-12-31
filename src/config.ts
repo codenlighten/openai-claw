@@ -38,6 +38,8 @@ export interface ClawConfig {
    * point that never resolves trust must not load them.
    */
   trustProjectDefinitions?: boolean;
+  /** id → hash of the project items trust was granted for: see trust.ts. */
+  approvedProjectItems?: Record<string, string>;
   /**
    * What the project asked for that could hand it control: see
    * ProjectOverrides. Not in effect until resolveProjectTrust applies it.

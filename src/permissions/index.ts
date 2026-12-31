@@ -5,16 +5,19 @@ import type { ClawConfig } from "../config.js";
 import { updateUserSettings } from "../config.js";
 import type { PermissionDecision, PermissionMeta } from "../tools/types.js";
 import { analyzeShell } from "./shell.js";
+import { accessKey, isUnsupportedPathRule, ruleCovers, ruleTouches, type PathAccess } from "../access.js";
 
 export type PermissionMode = ClawConfig["permissionMode"];
 
 export type PermissionAnswer = "yes" | "no" | "always" | "save";
 
-export type Prompter = (req: {
+export type Prompter = ((req: {
   tool: string;
   key: string;
   input: unknown;
-}) => Promise<PermissionAnswer>;
+  /** Why this needs asking, when the input doesn't make it obvious. */
+  note?: string;
+}) => Promise<PermissionAnswer>) & { close?: () => void };
 
 interface Approval {
   pattern: string;
@@ -23,8 +26,18 @@ interface Approval {
 export class PermissionManager {
   private sessionAllows: Approval[] = [];
   private prompter: Prompter;
+  /** Tool calls run in parallel but there is one screen: ask one at a time. */
+  private queue: Promise<unknown> = Promise.resolve();
   constructor(private config: ClawConfig, prompter?: Prompter) {
-    this.prompter = prompter ?? defaultReadlinePrompter();
+    this.prompter = prompter ?? readlinePrompter();
+    for (const rule of config.deniedTools.filter(isUnsupportedPathRule)) {
+      console.error(chalk.yellow(`[claw] deniedTools rule ${visibleText(rule)} has no effect: use a path, or a folder ending in /**`));
+    }
+  }
+
+  /** Let go of the terminal. An open reader keeps the process from exiting. */
+  close(): void {
+    this.prompter.close?.();
   }
 
   setPrompter(p: Prompter) {
@@ -46,6 +59,23 @@ export class PermissionManager {
   ): Promise<PermissionDecision> {
     if (this.config.permissionMode === "bypassPermissions") return { allow: true };
 
+    if (meta?.access) {
+      if (matchesAny(toolName, this.config.deniedTools)) {
+        return { allow: false, reason: `denied by config (${toolName})` };
+      }
+      for (const a of meta.access) {
+        const rule = this.config.deniedTools.find((d) => ruleTouches(d, a, this.config.workdir));
+        if (rule) return { allow: false, reason: `denied by config (${rule})` };
+      }
+      const outside = meta.access.filter((a) => a.outside);
+      for (const a of outside) {
+        const decision = await this.checkOutside(toolName, input, a);
+        if (!decision.allow) return decision;
+      }
+      // Reading inside the project is free. Writes there follow the usual rules.
+      if (outside.length > 0 || meta.mutates === false) return { allow: true };
+    }
+
     const { key, segmentKeys, opaque } = describeKeys(toolName, input);
 
     // Deny wins, and it is tested against EVERY command in a chain — otherwise
@@ -59,8 +89,11 @@ export class PermissionManager {
     // read in full may hide a denied one. A blanket "Bash" allow is not enough
     // then; only approval of this exact command is.
     const exactOnly = opaque === true && this.config.deniedTools.some((d) => d.startsWith("Bash("));
-    const allows = [...this.config.allowedTools, ...this.sessionAllows.map((a) => a.pattern)];
-    if (exactOnly ? allows.includes(key) : matchesAny(key, allows)) return { allow: true };
+    const isAllowed = () => {
+      const allows = this.allowRules();
+      return exactOnly ? allows.includes(key) : matchesAny(key, allows);
+    };
+    if (isAllowed()) return { allow: true };
 
     if (this.config.permissionMode === "acceptEdits") {
       if (toolName === "Write" || toolName === "Edit") return { allow: true };
@@ -72,7 +105,44 @@ export class PermissionManager {
       if (meta?.mutates === false) return { allow: true };
       return { allow: false, reason: "plan mode — propose changes instead of executing them" };
     }
-    const answer = await this.prompter({ tool: toolName, key, input });
+    return this.ask({ tool: toolName, key, input }, isAllowed);
+  }
+
+  private allowRules(): string[] {
+    return [...this.config.allowedTools, ...this.sessionAllows.map((a) => a.pattern)];
+  }
+
+  /**
+   * A path outside the project needs a rule or an answer of its own. A bare
+   * "Read" or "Write" rule, acceptEdits and plan mode only speak for the project.
+   */
+  private async checkOutside(tool: string, input: unknown, a: PathAccess): Promise<PermissionDecision> {
+    const isAllowed = () => this.allowRules().some((r) => ruleCovers(r, a));
+    if (isAllowed()) return { allow: true };
+    if (a.write && this.config.permissionMode === "plan") {
+      return { allow: false, reason: "plan mode — propose changes instead of executing them" };
+    }
+    const key = accessKey(a);
+    const note = a.write
+      ? `Writes ${a.path}, which is outside the project or can run commands later.`
+      : `Reads ${a.path}, which is outside the project.`;
+    const decision = await this.ask({ tool, key, input, note }, isAllowed);
+    return decision.allow ? decision : { allow: false, reason: `the user did not allow ${key}` };
+  }
+
+  private ask(req: Parameters<Prompter>[0], isAllowed: () => boolean): Promise<PermissionDecision> {
+    const turn = this.queue.then(() => {
+      // An "always" given while this one waited may already cover it.
+      if (isAllowed()) return { allow: true } as const;
+      return this.prompt(req);
+    });
+    this.queue = turn.catch(() => {});
+    return turn;
+  }
+
+  private async prompt(req: Parameters<Prompter>[0]): Promise<PermissionDecision> {
+    const { key } = req;
+    const answer = await this.prompter(req);
     if (answer === "yes") return { allow: true };
     if (answer === "always") {
       // Scope "always" to the described key (e.g. Bash(npm:*)), not the bare
@@ -151,6 +221,7 @@ function describeBash(command: string): PermissionKeys {
 //   "Bash:*"          — same as above (prefix wildcard)
 //   "Bash(npm:*)"     — a single plain `npm …` command (exact described key)
 //   "Bash(chain:…)"   — that one exact command line
+// "Read(/a/**)" and "Write(/a/b)" rules are for paths: see access.ts.
 function matchesAny(key: string, patterns: string[]): boolean {
   for (const pat of patterns) {
     if (pat === key) return true;
@@ -163,13 +234,17 @@ function matchesAny(key: string, patterns: string[]): boolean {
   return false;
 }
 
-function defaultReadlinePrompter(): Prompter {
-  let rl: readline.Interface | null = null;
+/**
+ * Ask on the terminal. Pass the reader when one is already open: with two on
+ * the same keyboard, the answer would reach both.
+ */
+export function readlinePrompter(shared?: readline.Interface): Prompter {
+  let rl: readline.Interface | null = shared ?? null;
   const get = () => {
     if (!rl) rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     return rl;
   };
-  return ({ tool, key, input }) =>
+  const prompt: Prompter = ({ tool, key, input, note }) =>
     new Promise((resolve) => {
       const r = get();
       // stdin ending means nobody can answer. Without this the promise never
@@ -181,8 +256,9 @@ function defaultReadlinePrompter(): Prompter {
         // The key is a summary; show what will actually run.
         process.stdout.write("\n" + visibleText(command));
       }
+      if (note) process.stdout.write("\n" + visibleText(note));
       process.stdout.write(
-        chalk.yellow(`\n? Allow ${chalk.bold(tool)} (${key})? `) +
+        chalk.yellow(`\n? Allow ${chalk.bold(tool)} (${visibleText(key)})? `) +
           chalk.dim("[y]es / [n]o / [a]lways / [s]ave: ")
       );
       r.question("", (answer) => {
@@ -194,6 +270,13 @@ function defaultReadlinePrompter(): Prompter {
         resolve("no");
       });
     });
+  prompt.close = () => {
+    if (!shared) {
+      rl?.close();
+      rl = null;
+    }
+  };
+  return prompt;
 }
 
 /**

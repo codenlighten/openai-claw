@@ -22,7 +22,7 @@ import { loadMcpServerSpecs, startMcpServers, disconnectAll, getConnectedServers
 import { prepareUserMessage } from "./input.js";
 import { HookRunner } from "./hooks/index.js";
 import { loadTodos } from "./tools/todo.js";
-import { resolveProjectTrust } from "./trust.js";
+import { resolveProjectTrust, runTrustCommand } from "./trust.js";
 
 // Read version from package.json at runtime so we can't drift from npm.
 const PKG_VERSION = (() => {
@@ -42,6 +42,9 @@ async function main() {
   }
   if (rawArgs[0] === "pr") {
     return runPrCli(rawArgs.slice(1));
+  }
+  if (rawArgs[0] === "trust") {
+    process.exit(await runTrustCommand(loadConfig(), rawArgs.slice(1), !!process.stdin.isTTY));
   }
   if (rawArgs[0] === "dashboard") {
     return runDashboardCli(rawArgs.slice(1));
@@ -196,6 +199,7 @@ async function main() {
       }
     }
     await disconnectAll();
+    permissions.close();
     if (sawError) process.exit(1);
     return;
   }

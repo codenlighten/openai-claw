@@ -2,7 +2,7 @@ import readline from "node:readline";
 import chalk from "chalk";
 import type { Agent, AgentEvent } from "../agent.js";
 import type { ClawConfig } from "../config.js";
-import type { PermissionManager } from "../permissions/index.js";
+import { readlinePrompter, type PermissionManager } from "../permissions/index.js";
 import { findCommand, builtinCommands } from "../commands/index.js";
 import { HookRunner } from "../hooks/index.js";
 import { prepareUserMessage } from "../input.js";
@@ -34,6 +34,8 @@ export async function startRepl({ agent, config, permissions, sessionAttestor }:
     historySize: 500,
     completer,
   });
+
+  permissions.setPrompter(readlinePrompter(rl));
 
   // Multi-line input: a single trailing backslash on a line continues to the next.
   let multilineBuffer: string[] | null = null;

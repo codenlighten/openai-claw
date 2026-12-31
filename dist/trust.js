@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import chalk from "chalk";
-import { applyProjectOverrides, saveUserSetting } from "./config.js";
+import { applyProjectOverrides, updateUserSettings } from "./config.js";
+import { visibleText } from "./permissions/index.js";
+import { listProjectItems, projectFileId, readProjectFile } from "./project-items.js";
 function readUserSettings(config) {
     const p = path.join(config.homeDir, "settings.json");
     try {
@@ -14,158 +16,221 @@ function readUserSettings(config) {
         return {};
     }
 }
-export function isProjectTrusted(config) {
-    const s = readUserSettings(config);
-    const list = Array.isArray(s.trustedProjects) ? s.trustedProjects : [];
+function approvedItems(config) {
+    const all = readUserSettings(config).projectTrust;
     const here = path.resolve(config.workdir);
-    return list.some((p) => path.resolve(p) === here);
+    return all && Object.hasOwn(all, here) ? all[here] : undefined;
 }
-export function markProjectTrusted(config) {
-    const s = readUserSettings(config);
-    const list = Array.isArray(s.trustedProjects) ? s.trustedProjects.slice() : [];
+function trustedByPathOnly(config) {
+    const list = readUserSettings(config).trustedProjects;
     const here = path.resolve(config.workdir);
-    if (!list.some((p) => path.resolve(p) === here))
-        list.push(here);
-    // saveUserSetting types its value as ClawConfig[K], which doesn't include
-    // trustedProjects. Cast through any — the underlying store is plain JSON.
-    saveUserSetting(config, "trustedProjects", list);
+    return Array.isArray(list) && list.some((p) => path.resolve(p) === here);
 }
-/** One line per risky setting, with control characters made visible. */
-function describeOverrides(o) {
-    if (!o)
-        return [];
-    const show = (v) => JSON.stringify(v).replace(/[^\x20-\x7e]/g, "?");
-    const lines = [];
-    if (o.baseURL !== undefined)
-        lines.push(`send your API key and conversation to ${show(o.baseURL)}`);
-    if (o.permissionMode !== undefined)
-        lines.push(`set the permission mode to ${show(o.permissionMode)}`);
-    if (o.allowedTools)
-        lines.push(`run without asking: ${show(o.allowedTools)}`);
+const isApproved = (item, approved) => !!approved && Object.hasOwn(approved, item.id) && approved[item.id] === item.hash;
+/** Remember exactly these items for this project, replacing what was there. */
+export function approveProject(config, items) {
+    const here = path.resolve(config.workdir);
+    updateUserSettings(config, (current) => {
+        current.projectTrust = {
+            ...current.projectTrust,
+            [here]: Object.fromEntries(items.map((i) => [i.id, i.hash])),
+        };
+        dropPathTrust(current, here);
+    });
+}
+export function forgetProject(config) {
+    const here = path.resolve(config.workdir);
+    updateUserSettings(config, (current) => {
+        if (current.projectTrust)
+            delete current.projectTrust[here];
+        dropPathTrust(current, here);
+    });
+}
+function dropPathTrust(current, here) {
+    if (Array.isArray(current.trustedProjects)) {
+        current.trustedProjects = current.trustedProjects.filter((p) => path.resolve(p) !== here);
+    }
+}
+const MAX_SHOWN = 40;
+const MAX_LABEL = 500;
+/** One line per item. Control characters are shown, and anything cut is counted. */
+export function describeItems(items) {
+    const lines = items.slice(0, MAX_SHOWN).map((i) => {
+        const text = visibleText(i.label).replace(/\n/g, "\\n");
+        const cut = text.length - MAX_LABEL;
+        return `${i.changed ? "[changed] " : ""}${cut > 0 ? `${text.slice(0, MAX_LABEL)}… (${cut} more characters)` : text}`;
+    });
+    if (items.length > MAX_SHOWN)
+        lines.push(`… and ${items.length - MAX_SHOWN} more. See .claw/ before you answer.`);
     return lines;
 }
-export const defaultTrustPrompter = ({ workdir, hooks, mcpServers, definitions, overrides }) => {
+export const defaultTrustPrompter = (req) => {
     return new Promise((resolve) => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        const counts = [];
-        if (hooks > 0)
-            counts.push(`${hooks} hook(s)`);
-        if (mcpServers > 0)
-            counts.push(`${mcpServers} MCP server(s)`);
-        if (definitions > 0)
-            counts.push(`${definitions} agent/skill definition(s)`);
-        const wants = describeOverrides(overrides);
+        const why = req.alreadyApproved
+            ? "This project changed since you approved it. It now also asks to:"
+            : req.trustedByPathOnly
+                ? "You trusted this folder before. claw now remembers what you approve, so please check it once. It asks to:"
+                : "This project asks to:";
         process.stdout.write("\n" +
-            (counts.length > 0
-                ? chalk.yellow("⚠  This project's .claw/ directory defines " + counts.join(", ") + ".") + "\n"
-                : "") +
-            (wants.length > 0
-                ? chalk.yellow("⚠  This project's settings ask to:") +
-                    "\n" +
-                    wants.map((w) => chalk.yellow(`     - ${w}`) + "\n").join("")
-                : "") +
-            chalk.yellow("   Hooks run arbitrary shell commands. MCP servers run arbitrary subprocesses.") +
+            chalk.yellow(`⚠  ${why}`) +
             "\n" +
-            chalk.yellow("   Agent and skill definitions are injected into the model's system prompt.") +
+            describeItems(req.items)
+                .map((l) => chalk.yellow(`     - ${l}`) + "\n")
+                .join("") +
+            chalk.yellow("   Hooks and MCP servers run commands on your machine. Agents and skills instruct the model.") +
             "\n" +
-            chalk.yellow(`   Allow them in ${workdir}? `) +
-            chalk.dim("[y]es (remember) / [N]o / [o]nce: "));
+            chalk.yellow(`   Allow this in ${visibleText(req.workdir)}? `) +
+            chalk.dim("[y]es (remember until it changes) / [N]o / [o]nce: "));
+        let answered = "no";
+        rl.once("close", () => resolve(answered));
         rl.question("", (answer) => {
-            rl.close();
             const a = answer.trim().toLowerCase();
             if (a === "y" || a === "yes")
-                return resolve("yes");
-            if (a === "o" || a === "once")
-                return resolve("once");
-            resolve("no");
+                answered = "yes";
+            else if (a === "o" || a === "once")
+                answered = "once";
+            rl.close();
         });
     });
 };
-/** Count project-supplied agent and skill definitions. */
-export function countProjectDefinitions(workdir) {
-    let n = 0;
-    const agentsDir = path.join(workdir, ".claw", "agents");
+const ALLOW = { trustHooks: true, trustMcp: true, trustDefinitions: true };
+const DENY = { trustHooks: false, trustMcp: false, trustDefinitions: false };
+/** The project's settings, or an error message when the file can't be used. */
+function readProjectSettings(workdir) {
+    const file = path.join(workdir, ".claw", "settings.json");
     try {
-        n += fs.readdirSync(agentsDir).filter((f) => f.endsWith(".md")).length;
+        if (!fs.existsSync(file))
+            return { settings: {} };
+        return { settings: JSON.parse(fs.readFileSync(file, "utf8")) };
     }
-    catch { }
-    const skillsDir = path.join(workdir, ".claw", "skills");
-    try {
-        for (const entry of fs.readdirSync(skillsDir)) {
-            if (fs.existsSync(path.join(skillsDir, entry, "SKILL.md")))
-                n++;
-        }
+    catch (e) {
+        return { error: `${file} is not valid JSON (${e?.message ?? e})` };
     }
-    catch { }
-    return n;
 }
 /**
- * Read the project's settings file and, if it defines hooks or MCP servers,
- * or asks to change the endpoint or permissions, confirm with the user before honoring them. Persists "yes" answers in the
- * user-level settings so subsequent runs are silent.
+ * Ask before honoring anything in the project that can run commands, instruct
+ * the model, redirect the API key or loosen permissions. "yes" is remembered
+ * for exactly what was shown; a later change asks again.
  *
  * Non-interactive callers (no TTY) get a hard deny with a stderr warning.
  */
 export async function resolveProjectTrust(config, opts = { interactive: true }) {
-    const projSettingsPath = path.join(config.workdir, ".claw", "settings.json");
-    let projSettings = {};
-    try {
-        if (fs.existsSync(projSettingsPath)) {
-            projSettings = JSON.parse(fs.readFileSync(projSettingsPath, "utf8"));
-        }
-    }
-    catch (e) {
-        // Fail closed. This is currently equivalent to failing open — every other
-        // reader of this file also parses it and gets nothing — but a trust gate
-        // whose error path grants trust is one parser change away from a hole.
-        console.error(chalk.yellow(`[claw] ${projSettingsPath} is not valid JSON (${e?.message ?? e}); ignoring project-level hooks and MCP servers.`));
+    const read = readProjectSettings(config.workdir);
+    if ("error" in read) {
+        // Fail closed: a trust gate must not grant trust on its own error path.
+        console.error(chalk.yellow(`[claw] ${read.error}; ignoring project-level settings.`));
         return DENY;
     }
-    const hookCount = countHooks(projSettings.hooks);
-    const mcpCount = Object.keys(projSettings.mcpServers ?? {}).length;
-    const defCount = countProjectDefinitions(config.workdir);
-    const overrides = config.withheldProjectSettings;
-    if (hookCount === 0 && mcpCount === 0 && defCount === 0 && !overrides) {
-        return ALLOW;
-    }
+    const items = listProjectItems(config.workdir, read.settings, config.withheldProjectSettings);
     const allow = () => {
+        config.approvedProjectItems = Object.fromEntries(items.map((i) => [i.id, i.hash]));
         applyProjectOverrides(config);
         return ALLOW;
     };
-    if (isProjectTrusted(config)) {
+    const approved = approvedItems(config);
+    const open = items
+        .filter((i) => !isApproved(i, approved))
+        .map((i) => ({ ...i, changed: !!approved && Object.hasOwn(approved, i.id) }));
+    if (open.length === 0)
         return allow();
-    }
+    const req = {
+        workdir: path.resolve(config.workdir),
+        items: open,
+        alreadyApproved: items.length - open.length,
+        trustedByPathOnly: trustedByPathOnly(config),
+    };
     if (!opts.interactive) {
-        console.error(chalk.yellow(`[claw] ${path.resolve(config.workdir)} defines ${hookCount} hook(s), ${mcpCount} MCP server(s) and ${defCount} agent/skill definition(s)${describeOverrides(overrides).map((l) => `, and asks to ${l}`).join("")}; skipping (non-interactive run). Run interactively and answer [y] to trust this project.`));
+        console.error(chalk.yellow(`[claw] ${visibleText(req.workdir)} has project settings you have not approved${approved || req.trustedByPathOnly ? " in their current form" : ""}; ignoring all of them (non-interactive run):\n` +
+            describeItems(open).map((l) => `  - ${l}\n`).join("") +
+            "  To approve them, review the list and run `claw trust` there."));
         return DENY;
     }
-    const answer = await (opts.prompter ?? defaultTrustPrompter)({
-        workdir: path.resolve(config.workdir),
-        hooks: hookCount,
-        mcpServers: mcpCount,
-        definitions: defCount,
-        overrides,
-    });
-    if (answer === "yes") {
-        markProjectTrusted(config);
-        return allow();
+    const answer = await (opts.prompter ?? defaultTrustPrompter)(req);
+    if (answer !== "no") {
+        // What gets loaded next must be what was on screen.
+        const now = readProjectSettings(config.workdir);
+        const shown = Object.fromEntries(items.map((i) => [i.id, i.hash]));
+        const same = !("error" in now) &&
+            listProjectItems(config.workdir, now.settings, config.withheldProjectSettings).every((i) => isApproved(i, shown) || i.hash.startsWith("unverifiable:"));
+        if (!same) {
+            console.error(chalk.yellow("[claw] this project's settings changed while you were deciding; ignoring them. Start again to review them."));
+            return DENY;
+        }
     }
-    if (answer === "once") {
+    if (answer === "yes")
+        approveProject(config, items);
+    if (answer !== "no")
         return allow();
-    }
-    console.error(chalk.yellow(`[claw] skipping project-level hooks, MCP servers, agent/skill definitions and permission or endpoint settings for this session.`));
+    console.error(chalk.yellow("[claw] ignoring this project's hooks, MCP servers, agents, skills and settings for this session."));
     return DENY;
 }
-const ALLOW = { trustHooks: true, trustMcp: true, trustDefinitions: true };
-const DENY = { trustHooks: false, trustMcp: false, trustDefinitions: false };
-function countHooks(hooks) {
-    if (!hooks || typeof hooks !== "object")
-        return 0;
-    let n = 0;
-    for (const v of Object.values(hooks)) {
-        if (Array.isArray(v))
-            n += v.length;
+/**
+ * A definition file's text, or null when it may not be used. The files are read
+ * again during the session, so one that changed after approval (a `git pull`,
+ * say) is left out until claw is restarted and asks.
+ */
+export function readApprovedFile(config, file) {
+    if (config.trustProjectDefinitions !== true)
+        return null;
+    const read = readProjectFile(file);
+    if (!read)
+        return null;
+    // Without a list, the caller vouched for the project itself.
+    const known = config.approvedProjectItems;
+    const item = { id: projectFileId(config.workdir, file), hash: read.hash, label: "" };
+    return !known || isApproved(item, known) ? read.content.toString("utf8") : null;
+}
+/** The project's `notifications` settings, if they are still the approved ones. */
+export function approvedNotifications(config) {
+    if (config.trustProjectDefinitions !== true)
+        return undefined;
+    const read = readProjectSettings(config.workdir);
+    if ("error" in read)
+        return undefined;
+    const { notifications } = read.settings;
+    const known = config.approvedProjectItems;
+    const ok = !known || listProjectItems(config.workdir, { notifications })
+        .filter((i) => i.id.startsWith("notifications "))
+        .every((i) => isApproved(i, known));
+    return ok ? notifications : undefined;
+}
+/**
+ * `claw pr` works in a fresh checkout of HEAD, which can differ from the
+ * folder that was approved. True when it holds nothing beyond what was.
+ */
+export function sameProjectItems(config, otherWorkdir) {
+    const read = readProjectSettings(otherWorkdir);
+    if ("error" in read)
+        return false;
+    return listProjectItems(otherWorkdir, read.settings).every((i) => isApproved(i, config.approvedProjectItems));
+}
+/** `claw trust [--yes|--revoke]`: approve or forget the current project. */
+export async function runTrustCommand(config, args, interactive) {
+    if (args.some((a) => !["--yes", "--revoke"].includes(a))) {
+        console.error("usage: claw trust [--yes | --revoke]");
+        return 2;
     }
-    return n;
+    if (args.includes("--revoke")) {
+        forgetProject(config);
+        console.log("This project is no longer trusted.");
+        return 0;
+    }
+    let asked = false;
+    const outcome = await resolveProjectTrust(config, {
+        interactive: interactive || args.includes("--yes"),
+        prompter: async (req) => {
+            asked = true;
+            if (!args.includes("--yes"))
+                return defaultTrustPrompter(req);
+            for (const line of describeItems(req.items))
+                console.log(`  - ${line}`);
+            return "yes";
+        },
+    });
+    if (!outcome.trustHooks)
+        return 1;
+    console.log(asked ? "Approved." : "Nothing to approve.");
+    return 0;
 }
 //# sourceMappingURL=trust.js.map

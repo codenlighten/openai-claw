@@ -10,5 +10,6 @@ export interface PendingPermission {
   tool: string;
   key: string;
   input: unknown;
+  note?: string;
   resolve: (answer: "yes" | "no" | "always" | "save") => void;
 }

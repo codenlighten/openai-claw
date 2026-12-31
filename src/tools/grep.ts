@@ -23,6 +23,7 @@ export const grepTool: Tool<{
     "Search file contents using ripgrep-style regex. Supports glob filters, content/files-with-matches/count output, line numbers, context lines, and multiline mode. Prefer this over `grep` via Bash.",
   needsPermission: false,
   mutates: false,
+  paths: (input) => [{ path: input.path ?? ".", tree: true }],
   parameters: {
     type: "object",
     properties: {
@@ -49,7 +50,8 @@ export const grepTool: Tool<{
     required: ["pattern"],
   },
   async run(input, ctx) {
-    const args: string[] = [];
+    // Following links would search places nobody approved.
+    const args: string[] = ["--no-follow"];
     const mode = input.output_mode ?? "files_with_matches";
     if (mode === "files_with_matches") args.push("-l");
     else if (mode === "count") args.push("-c");

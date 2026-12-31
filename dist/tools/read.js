@@ -9,6 +9,7 @@ export const readTool = {
     description: "Read a file from the local filesystem. Use absolute paths. Text files return lines prefixed with line numbers (cat -n format); use offset/limit for large files. .pdf files extract text (use `pages` like '1-5'); .ipynb files return cell sources and outputs.",
     needsPermission: false,
     mutates: false,
+    paths: (input) => [{ path: input.file_path }],
     parameters: {
         type: "object",
         properties: {

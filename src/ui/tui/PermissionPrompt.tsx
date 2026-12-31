@@ -30,6 +30,7 @@ export function PermissionPrompt({ pending }: { pending: PendingPermission }) {
       <Text>
         Tool: <Text color="cyan">{pending.tool}</Text> ({visibleText(pending.key)})
       </Text>
+      {pending.note && <Text color="yellow">{visibleText(pending.note)}</Text>}
       <Box marginTop={1} flexDirection="column">
         <Text dimColor>Input:</Text>
         <Text>{describeInput(pending.tool, pending.input)}</Text>
