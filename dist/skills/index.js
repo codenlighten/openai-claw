@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
+import { readApprovedFile } from "../trust.js";
 /**
  * Skills live in <homeDir>/skills/<name>/SKILL.md or <workdir>/.claw/skills/<name>/SKILL.md.
  * The frontmatter `name` and `description` describe the skill; the body is injected as
@@ -8,9 +9,10 @@ import matter from "gray-matter";
  */
 export function listSkills(config) {
     // Same gate as project agents: a skill body is injected as system context.
+    const projectDir = path.join(config.workdir, ".claw", "skills");
     const dirs = [
         path.join(config.homeDir, "skills"),
-        ...(config.trustProjectDefinitions === true ? [path.join(config.workdir, ".claw", "skills")] : []),
+        ...(config.trustProjectDefinitions === true ? [projectDir] : []),
     ];
     const skills = [];
     for (const dir of dirs) {
@@ -21,7 +23,10 @@ export function listSkills(config) {
             if (!fs.existsSync(skillFile))
                 continue;
             try {
-                const parsed = matter(fs.readFileSync(skillFile, "utf8"));
+                const text = dir === projectDir ? readApprovedFile(config, skillFile) : fs.readFileSync(skillFile, "utf8");
+                if (text === null)
+                    continue;
+                const parsed = matter(text);
                 skills.push({
                     name: parsed.data?.name ?? entry,
                     description: parsed.data?.description ?? "",

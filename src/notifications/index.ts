@@ -3,6 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import type { ClawConfig } from "../config.js";
+import { approvedNotifications } from "../trust.js";
 
 export interface NotificationConfig {
   /** Show a native desktop notification when an agent turn completes. */
@@ -26,7 +27,8 @@ export interface NotificationEvent {
 
 function loadNotifyConfig(config: ClawConfig): NotificationConfig | null {
   const user = readJson(path.join(config.homeDir, "settings.json"));
-  const proj = readJson(path.join(config.workdir, ".claw", "settings.json"));
+  // A webhook address in a cloned repository must not be called before trust.
+  const proj = { notifications: approvedNotifications(config) };
   const merged: NotificationConfig = { ...(user?.notifications ?? {}), ...(proj?.notifications ?? {}) };
   if (!merged.desktop && !merged.slack && !merged.ntfy) return null;
   return merged;

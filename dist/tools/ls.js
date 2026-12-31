@@ -7,6 +7,7 @@ export const lsTool = {
     description: "List files and directories at the given absolute path.",
     needsPermission: false,
     mutates: false,
+    paths: (input) => [{ path: input.path, tree: true }],
     parameters: {
         type: "object",
         properties: {

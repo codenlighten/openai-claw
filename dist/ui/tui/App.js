@@ -251,6 +251,8 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }) {
         React.createElement(StatusBar, { config: config, busy: busy, totalTokens: totalTokens, totalCostUSD: totalCostUSD }),
         React.createElement(Box, { marginTop: 1 },
             React.createElement(Text, { color: "cyan", bold: true }, "❯ "),
-            React.createElement(TextInput, { value: input, onChange: setInput, onSubmit: submit, placeholder: busy ? "(thinking… input queues)" : "ask anything or /help" }))));
+            React.createElement(TextInput, { value: input, onChange: setInput, onSubmit: submit, 
+                // The key that answers a permission prompt must not be typed here too.
+                focus: !pending, placeholder: busy ? "(thinking… input queues)" : "ask anything or /help" }))));
 }
 //# sourceMappingURL=App.js.map

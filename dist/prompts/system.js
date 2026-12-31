@@ -12,6 +12,7 @@ export function buildSystemPrompt(opts) {
     // model switches.
     const stableEnv = [
         `Primary working directory: ${config.workdir}`,
+        "Reading or writing outside it needs the user's approval, so stay inside unless the task requires otherwise.",
         `Platform: ${os.platform()}`,
         `Shell: ${process.env.SHELL ?? "/bin/sh"}`,
         `OS Version: ${os.release()}`,

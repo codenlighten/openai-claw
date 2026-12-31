@@ -7,7 +7,7 @@ import { getAllTools } from "../tools/index.js";
 import { PermissionManager } from "../permissions/index.js";
 import { runSubagent } from "../subagent.js";
 import { HookRunner } from "../hooks/index.js";
-import { resolveProjectTrust } from "../trust.js";
+import { resolveProjectTrust, sameProjectItems } from "../trust.js";
 import { saveSession } from "../session.js";
 import type { ClawConfig } from "../config.js";
 
@@ -103,7 +103,13 @@ export async function runAutoPr(
   const { path: wtDir, branch } = setup.worktree;
   const runConfig: ClawConfig = { ...config, workdir: wtDir };
 
-  const hookRunner = new HookRunner(runConfig, { includeProject: trust.trustHooks });
+  // The worktree holds HEAD, not necessarily the files that were approved.
+  const sameItems = sameProjectItems(config, wtDir);
+  if (trust.trustHooks && !sameItems) {
+    console.error(chalk.yellow("[auto-pr] the committed .claw/ differs from the one you approved; ignoring its hooks, agents and skills"));
+  }
+  runConfig.trustProjectDefinitions = trust.trustDefinitions && sameItems;
+  const hookRunner = new HookRunner(runConfig, { includeProject: trust.trustHooks && sameItems });
   const permissions = new PermissionManager(runConfig);
   const tools = getAllTools(runConfig);
   const agent = new Agent({

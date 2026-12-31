@@ -2,9 +2,11 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
+import { approvedNotifications } from "../trust.js";
 function loadNotifyConfig(config) {
     const user = readJson(path.join(config.homeDir, "settings.json"));
-    const proj = readJson(path.join(config.workdir, ".claw", "settings.json"));
+    // A webhook address in a cloned repository must not be called before trust.
+    const proj = { notifications: approvedNotifications(config) };
     const merged = { ...(user?.notifications ?? {}), ...(proj?.notifications ?? {}) };
     if (!merged.desktop && !merged.slack && !merged.ntfy)
         return null;

@@ -51,12 +51,15 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 ## Configuration files
 
 - `.env` — `OPENAI_API_KEY`, optional `OPENAI_CLAW_MODEL`. Also loaded from `~/.openai-claw/.env`.
-- `~/.openai-claw/settings.json` — user-level defaults (model, permissionMode, allowedTools/deniedTools, mcpServers, hooks, `trustedProjects`).
-- `<workdir>/.claw/settings.json` — per-project overrides (same shape, wins over user-level, including `model`). **Hooks, MCP servers, `baseURL`, `permissionMode` and `allowedTools` defined here require explicit trust** — the first run prompts and persists the workdir into `trustedProjects`. Non-interactive runs, and a settings file that fails to parse, default to deny.
+- `~/.openai-claw/settings.json` — user-level defaults (model, permissionMode, allowedTools/deniedTools, mcpServers, hooks, `projectTrust`).
+- `<workdir>/.claw/settings.json` — per-project overrides (same shape, wins over user-level, including `model`). **Hooks, MCP servers, `baseURL`, `permissionMode` and `allowedTools` defined here require explicit trust** — the first run prompts and stores a hash of each approved item in `projectTrust`; new or changed items prompt again. Non-interactive runs, and a settings file that fails to parse, default to deny.
 
 ## Security invariants — don't regress these
 
 - **Tools resolve paths against `ctx.config.workdir`, never `process.cwd()`.** `--workdir`, worktree subagents and `claw pr` run with a different workdir; resolving against the process directory let a relative path escape into the user's own checkout.
+- **Trust is given to content, not to a path.** Anything a project can use to run code, instruct the model or loosen permissions must be listed by `src/project-items.ts`, or a `git pull` can change it unseen. Definitions read later in the session go through `readApprovedFile`.
+- **A tool that takes a path declares it in `paths()`.** The agent resolves links and asks when it leads outside the project (`src/access.ts`). Without `paths()` the check does not happen.
+- **Permission prompts are queued.** Tool calls run in parallel and the UI holds one prompt; a second one shown at once would lose the first.
 - **Nothing from the working directory may redirect the API key, loosen permissions or set process variables before trust.** `loadConfig()` parks such settings in `withheldProjectSettings`; `loadEnvFiles()` takes only an allowlist. Both fail closed for an entry point that never resolves trust.
 - **A `:*` permission key is a reusable grant.** `src/permissions/shell.ts` may only call a command reusable when it understood the whole line and it runs one plainly-named program. Anything else gets an exact `Bash(chain:…)` key. When adding syntax, fail towards "not reusable" and "opaque".
 - **Deny rules are checked against every command in a chain**, not just the first.

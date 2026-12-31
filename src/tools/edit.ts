@@ -14,6 +14,7 @@ export const editTool: Tool<{
     "Perform an exact string replacement in a file. old_string must be unique unless replace_all is true. Preserve exact indentation. For renames or sweeping changes, use replace_all.",
   needsPermission: true,
   mutates: true,
+  paths: (input) => [{ path: input.file_path, write: true }],
   parameters: {
     type: "object",
     properties: {

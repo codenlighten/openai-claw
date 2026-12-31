@@ -1,3 +1,4 @@
+import { resolveAccess } from "./access.js";
 import { OpenAIClient } from "./client.js";
 import { buildSystemPrompt } from "./prompts/system.js";
 import { compactIfNeeded, estimateTokens } from "./memory/compaction.js";
@@ -513,10 +514,16 @@ export class Agent {
         }
         // Permission check — a throwing check (user aborted prompt, etc.) must not
         // leak; treat as a denial so the conversation stays coherent.
-        if (tool.needsPermission) {
+        if (tool.needsPermission || tool.paths) {
             let decision;
             try {
-                decision = await ctx.permissionCheck(tool.name, parsedInput, { mutates: tool.mutates });
+                const locate = () => (tool.paths ? resolveAccess(ctx.config, tool.paths(parsedInput)) : undefined);
+                const access = locate();
+                decision = await ctx.permissionCheck(tool.name, parsedInput, { mutates: tool.mutates, access });
+                // The answer may have taken a while, with other calls running meanwhile.
+                if (decision.allow && JSON.stringify(locate()) !== JSON.stringify(access)) {
+                    decision = { allow: false, reason: "the path led somewhere else by the time it was approved" };
+                }
             }
             catch (e) {
                 decision = { allow: false, reason: `permission check failed: ${e?.message ?? String(e)}` };

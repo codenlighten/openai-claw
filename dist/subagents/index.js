@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
+import { readApprovedFile } from "../trust.js";
 const BUILTIN = [
     {
         name: "general-purpose",
@@ -30,9 +31,10 @@ export function listSubagents(config) {
     // the Task tool catalog) and its body becomes a subagent's system prompt, so
     // it only loads once the project has been trusted. Absent flag = not
     // resolved = not trusted.
+    const projectDir = path.join(config.workdir, ".claw", "agents");
     const dirs = [
         path.join(config.homeDir, "agents"),
-        ...(config.trustProjectDefinitions === true ? [path.join(config.workdir, ".claw", "agents")] : []),
+        ...(config.trustProjectDefinitions === true ? [projectDir] : []),
     ];
     for (const dir of dirs) {
         if (!fs.existsSync(dir))
@@ -42,7 +44,10 @@ export function listSubagents(config) {
                 continue;
             const file = path.join(dir, entry);
             try {
-                const parsed = matter(fs.readFileSync(file, "utf8"));
+                const text = dir === projectDir ? readApprovedFile(config, file) : fs.readFileSync(file, "utf8");
+                if (text === null)
+                    continue;
+                const parsed = matter(text);
                 const name = parsed.data?.name ?? entry.replace(/\.md$/, "");
                 const def = {
                     name,

@@ -274,6 +274,8 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }: AppP
           value={input}
           onChange={setInput}
           onSubmit={submit}
+          // The key that answers a permission prompt must not be typed here too.
+          focus={!pending}
           placeholder={busy ? "(thinking… input queues)" : "ask anything or /help"}
         />
       </Box>

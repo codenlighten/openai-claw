@@ -1,4 +1,5 @@
 import type { ClawConfig } from "../config.js";
+import type { PathAccess, PathTarget } from "../access.js";
 
 export interface ToolContext {
   config: ClawConfig;
@@ -21,6 +22,8 @@ export interface ToolContext {
 export interface PermissionMeta {
   /** True when the tool can change the user's project or environment. */
   mutates?: boolean;
+  /** Files and folders the call touches, for tools that declare them. */
+  access?: PathAccess[];
 }
 
 export type PermissionDecision =
@@ -56,11 +59,14 @@ export interface Tool<TInput = any> {
   name: string;
   description: string;
   parameters: JsonSchema;
-  // True = needs permission prompt (unless allowlisted). False = always-on (e.g. Read).
+  // True = needs permission prompt (unless allowlisted). A tool with `paths` also
+  // asks when one of them is outside the project.
   needsPermission: boolean;
   // True = mutates state (file writes, bash, etc).
   mutates: boolean;
   run(input: TInput, ctx: ToolContext): Promise<ToolResult>;
+  /** What the call would read or write. Omit for tools that take no paths. */
+  paths?(input: TInput): PathTarget[];
   // Optional human-readable rendering for confirmation prompts.
   preview?(input: TInput): string;
 }
