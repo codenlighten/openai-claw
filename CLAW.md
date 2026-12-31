@@ -4,7 +4,7 @@ When working inside this repo, follow these conventions and shortcuts. (This fil
 
 ## What this project is
 
-A TypeScript reimplementation of Anthropic's Claude Code, but powered by OpenAI's chat-completions API (`gpt-6-luna` by default, configurable). Mirrors most of Claude Code's surface: agent loop, tool calls, REPL, ink TUI, permission prompts, subagents, plan mode, hooks, skills, persistent memory, session save/resume, MCP support, image input.
+A TypeScript reimplementation of Anthropic's Claude Code, but powered by OpenAI's API (`gpt-6-luna` by default, configurable). Mirrors most of Claude Code's surface: agent loop, tool calls, REPL, ink TUI, permission prompts, subagents, plan mode, hooks, skills, persistent memory, session save/resume, MCP support, image input.
 
 ## Codebase layout
 
