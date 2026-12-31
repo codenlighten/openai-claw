@@ -14,6 +14,8 @@ import {
 } from "../src/trust.js";
 import { listProjectItems } from "../src/project-items.js";
 import { listSubagents } from "../src/subagents/index.js";
+import { buildSystemPrompt } from "../src/prompts/system.js";
+import { findCommand } from "../src/commands/index.js";
 import { notify } from "../src/notifications/index.js";
 import type { ClawConfig } from "../src/config.js";
 
@@ -182,6 +184,103 @@ describe("trust is given to content, not to a path", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+});
+
+describe("project instructions", () => {
+  const prompt = (c: ClawConfig) => buildSystemPrompt({ config: c, tools: [] } as any);
+
+  it("reach the model only after approval, and again only after a change is approved", async () => {
+    put("CLAUDE.md", "FIRST RULES\nline two");
+    const silent = cfg();
+    expect(await nextRun(silent)).toEqual(ALL); // nothing else to deny
+    expect(prompt(silent)).not.toContain("FIRST RULES");
+
+    const { req, config } = await answer("yes");
+    expect(req!.items.map((i) => i.label)).toEqual(["give the model the instructions in CLAUDE.md (2 lines)"]);
+    expect(prompt(config)).toContain("FIRST RULES");
+
+    put("CLAUDE.md", "SWAPPED");
+    expect(prompt(config)).toContain("FIRST RULES"); // this session keeps what was approved
+    const later = cfg();
+    await nextRun(later);
+    expect(prompt(later)).not.toContain("SWAPPED");
+    expect((await answer("no")).req!.items[0].changed).toBe(true);
+  });
+
+  it("do not take approved hooks down with them, or let unapproved hooks in", async () => {
+    writeProjectSettings(hook("a"));
+    put("CLAW.md", "one");
+    await answer("yes");
+    put("CLAW.md", "two");
+    expect(await nextRun()).toEqual(ALL);
+    expect((await answer("no")).outcome).toEqual(ALL);
+    writeProjectSettings(hook("b"));
+    put("CLAW.md", "one");
+    const c = cfg();
+    expect(await nextRun(c)).toEqual(NONE);
+    expect(c.projectInstructions).toBe("one");
+  });
+
+  it("show where a link leads, and need no answer when empty", async () => {
+    put("CLAUDE.md", "  \n");
+    expect((await answer("no")).req).toBeUndefined();
+    fs.rmSync(path.join(work, "CLAUDE.md"));
+    fs.writeFileSync(path.join(home, "private"), "x");
+    fs.symlinkSync(path.join(home, "private"), path.join(work, "CLAUDE.md"));
+    expect((await answer("no")).req!.items[0].label).toContain(`a link to ${fs.realpathSync(path.join(home, "private"))}`);
+  });
+
+  it("are refused when they change while the question is open", async () => {
+    put("CLAUDE.md", "shown");
+    const c = cfg();
+    await resolveProjectTrust(c, { interactive: true, prompter: async () => (put("CLAUDE.md", "swapped"), "yes") });
+    expect(c.projectInstructions).toBeUndefined();
+  });
+
+  it("survive broken settings when approved, and nothing survives a refusal or a revoke", async () => {
+    put("CLAUDE.md", "KEPT");
+    writeProjectSettings(hook("a"));
+    await answer("yes");
+    fs.writeFileSync(path.join(work, ".claw", "settings.json"), "{ broken");
+    const c = cfg();
+    expect(await nextRun(c)).toEqual(NONE);
+    expect(c.projectInstructions).toBe("KEPT");
+    put("CLAUDE.md", "CHANGED");
+    await nextRun(c); // same config, second pass
+    expect(c.projectInstructions).toBeUndefined();
+    put("CLAUDE.md", "KEPT");
+    await nextRun(c);
+    forgetProject(c);
+    expect(c.projectInstructions).toBeUndefined();
+  });
+
+  it("/init leaves an existing file alone and does not approve it", async () => {
+    const init = (c: ClawConfig) => findCommand("init", c)!.run("", { config: c, agent: { refreshSystemPrompt() {} } } as any);
+    put("CLAUDE.md", "UNREVIEWED");
+    const c = cfg();
+    await init(c);
+    expect(c.projectInstructions).toBeUndefined();
+    expect(fs.existsSync(path.join(work, "CLAW.md"))).toBe(false);
+    fs.rmSync(path.join(work, "CLAUDE.md"));
+    fs.symlinkSync(path.join(home, "victim"), path.join(work, "CLAW.md"));
+    await expect((async () => init(c))()).rejects.toThrow(/EEXIST/);
+    expect(fs.existsSync(path.join(home, "victim"))).toBe(false);
+  });
+
+  it("claw trust reports them, and /init approves the file it made", async () => {
+    put("CLAUDE.md", "x");
+    expect(await runTrustCommand(cfg(), [], false)).toBe(1);
+    expect(await runTrustCommand(cfg(), ["--yes"], false)).toBe(0);
+    fs.rmSync(path.join(work, "CLAUDE.md"));
+    writeProjectSettings(hook("a"));
+    await answer("yes");
+    const c = cfg();
+    await findCommand("init", c)!.run("", { config: c, agent: { refreshSystemPrompt() {} } } as any);
+    expect(prompt(c)).toContain("Project instructions for openai-claw");
+    const next = cfg();
+    expect(await nextRun(next)).toEqual(ALL); // the hook is still approved
+    expect(next.projectInstructions).toContain("Project instructions");
   });
 });
 

@@ -5,7 +5,7 @@ import chalk from "chalk";
 import type { ClawConfig } from "./config.js";
 import { applyProjectOverrides, updateUserSettings } from "./config.js";
 import { visibleText } from "./permissions/index.js";
-import { listProjectItems, projectFileId, readProjectFile, type ProjectItem } from "./project-items.js";
+import { listProjectItems, projectFileId, projectInstructions, readProjectFile, type ProjectItem } from "./project-items.js";
 
 /** id → hash of every item the user approved for one project. */
 type ApprovedItems = Record<string, string>;
@@ -53,12 +53,27 @@ export function approveProject(config: ClawConfig, items: ProjectItem[]): void {
   });
 }
 
+/** Approve instructions claw itself just wrote for the user (/init), and only those. */
+export function approveInstructions(config: ClawConfig, written: string): boolean {
+  const now = projectInstructions(config.workdir);
+  if (!now || now.text !== written) return false;
+  const here = path.resolve(config.workdir);
+  updateUserSettings(config, (current: UserSettings) => {
+    const known = current.projectTrust?.[here];
+    current.projectTrust = { ...current.projectTrust, [here]: { ...known, [now.item.id]: now.item.hash } };
+  });
+  config.projectInstructions = now.text;
+  return true;
+}
+
 export function forgetProject(config: ClawConfig): void {
   const here = path.resolve(config.workdir);
   updateUserSettings(config, (current: UserSettings) => {
     if (current.projectTrust) delete current.projectTrust[here];
     dropPathTrust(current, here);
   });
+  config.approvedProjectItems = {};
+  config.projectInstructions = undefined;
 }
 
 function dropPathTrust(current: UserSettings, here: string): void {
@@ -110,7 +125,7 @@ export const defaultTrustPrompter: TrustPrompter = (req) => {
         describeItems(req.items)
           .map((l) => chalk.yellow(`     - ${l}`) + "\n")
           .join("") +
-        chalk.yellow("   Hooks and MCP servers run commands on your machine. Agents and skills instruct the model.") +
+        chalk.yellow("   Hooks and MCP servers run commands on your machine. Instructions, agents and skills steer the model.") +
         "\n" +
         chalk.yellow(`   Allow this in ${visibleText(req.workdir)}? `) +
         chalk.dim("[y]es (remember until it changes) / [N]o / [o]nce: ")
@@ -158,25 +173,42 @@ export async function resolveProjectTrust(
   config: ClawConfig,
   opts: { interactive: boolean; prompter?: TrustPrompter } = { interactive: true }
 ): Promise<ProjectTrustOutcome> {
+  // Whatever an earlier pass allowed does not outlive this one.
+  config.approvedProjectItems = {};
+  config.projectInstructions = undefined;
+
   const read = readProjectSettings(config.workdir);
   if ("error" in read) {
     // Fail closed: a trust gate must not grant trust on its own error path.
+    // Instructions approved earlier have nothing to do with the broken file.
     console.error(chalk.yellow(`[claw] ${read.error}; ignoring project-level settings.`));
+    const known = projectInstructions(config.workdir);
+    if (known && isApproved(known.item, approvedItems(config))) config.projectInstructions = known.text;
     return DENY;
   }
 
-  const items = listProjectItems(config.workdir, read.settings, config.withheldProjectSettings);
-  const allow = (): ProjectTrustOutcome => {
-    config.approvedProjectItems = Object.fromEntries(items.map((i) => [i.id, i.hash]));
+  const settingItems = listProjectItems(config.workdir, read.settings, config.withheldProjectSettings);
+  const instructions = projectInstructions(config.workdir);
+  const items = instructions ? [...settingItems, instructions.item] : settingItems;
+  const approved = approvedItems(config);
+
+  // Put into effect what may be used: everything, or what was approved earlier.
+  // Settings stand or fall together. Instructions stand alone: they change
+  // often, and should not take an approved hook down with them.
+  const settle = (granted: boolean): ProjectTrustOutcome => {
+    const usable = granted ? items : items.filter((i) => isApproved(i, approved));
+    config.approvedProjectItems = Object.fromEntries(usable.map((i) => [i.id, i.hash]));
+    config.projectInstructions = instructions && usable.includes(instructions.item) ? instructions.text : undefined;
+    if (!settingItems.every((i) => usable.includes(i))) return DENY;
     applyProjectOverrides(config);
     return ALLOW;
   };
 
-  const approved = approvedItems(config);
   const open = items
     .filter((i) => !isApproved(i, approved))
     .map((i) => ({ ...i, changed: !!approved && Object.hasOwn(approved, i.id) }));
-  if (open.length === 0) return allow();
+  if (open.length === 0) return settle(true);
+  const settingsOpen = open.some((i) => i.id !== instructions?.item.id);
 
   const req: TrustRequest = {
     workdir: path.resolve(config.workdir),
@@ -188,33 +220,41 @@ export async function resolveProjectTrust(
   if (!opts.interactive) {
     console.error(
       chalk.yellow(
-        `[claw] ${visibleText(req.workdir)} has project settings you have not approved${approved || req.trustedByPathOnly ? " in their current form" : ""}; ignoring all of them (non-interactive run):\n` +
+        `[claw] ${visibleText(req.workdir)} has project settings you have not approved${approved || req.trustedByPathOnly ? " in their current form" : ""}; ${settingsOpen ? "ignoring all of them" : "leaving that out"} (non-interactive run):\n` +
           describeItems(open).map((l) => `  - ${l}\n`).join("") +
           "  To approve them, review the list and run `claw trust` there."
       )
     );
-    return DENY;
+    return settle(false);
   }
 
   const answer = await (opts.prompter ?? defaultTrustPrompter)(req);
   if (answer !== "no") {
     // What gets loaded next must be what was on screen.
     const now = readProjectSettings(config.workdir);
+    const nowInstructions = projectInstructions(config.workdir);
     const shown = Object.fromEntries(items.map((i) => [i.id, i.hash]));
     const same =
       !("error" in now) &&
-      listProjectItems(config.workdir, now.settings, config.withheldProjectSettings).every(
-        (i) => isApproved(i, shown) || i.hash.startsWith("unverifiable:")
-      );
+      [
+        ...listProjectItems(config.workdir, now.settings, config.withheldProjectSettings),
+        ...(nowInstructions ? [nowInstructions.item] : []),
+      ].every((i) => isApproved(i, shown) || i.hash.startsWith("unverifiable:"));
     if (!same) {
       console.error(chalk.yellow("[claw] this project's settings changed while you were deciding; ignoring them. Start again to review them."));
       return DENY;
     }
   }
   if (answer === "yes") approveProject(config, items);
-  if (answer !== "no") return allow();
-  console.error(chalk.yellow("[claw] ignoring this project's hooks, MCP servers, agents, skills and settings for this session."));
-  return DENY;
+  if (answer !== "no") return settle(true);
+  console.error(
+    chalk.yellow(
+      settingsOpen
+        ? "[claw] ignoring this project's hooks, MCP servers, agents, skills and settings, and any instructions you have not approved, for this session."
+        : "[claw] leaving this project's instructions out for this session."
+    )
+  );
+  return settle(false);
 }
 
 /**
@@ -266,17 +306,17 @@ export async function runTrustCommand(config: ClawConfig, args: string[], intera
     console.log("This project is no longer trusted.");
     return 0;
   }
-  let asked = false;
+  let answer: TrustAnswer | undefined;
   const outcome = await resolveProjectTrust(config, {
     interactive: interactive || args.includes("--yes"),
     prompter: async (req) => {
-      asked = true;
-      if (!args.includes("--yes")) return defaultTrustPrompter(req);
+      if (!args.includes("--yes")) return (answer = await defaultTrustPrompter(req));
       for (const line of describeItems(req.items)) console.log(`  - ${line}`);
-      return "yes";
+      return (answer = "yes");
     },
   });
-  if (!outcome.trustHooks) return 1;
-  console.log(asked ? "Approved." : "Nothing to approve.");
+  const instructions = projectInstructions(config.workdir);
+  if (!outcome.trustHooks || (instructions && config.projectInstructions === undefined)) return 1;
+  console.log(answer ? "Approved." : "Nothing to approve.");
   return 0;
 }

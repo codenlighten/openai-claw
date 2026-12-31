@@ -58,6 +58,8 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 
 - **Tools resolve paths against `ctx.config.workdir`, never `process.cwd()`.** `--workdir`, worktree subagents and `claw pr` run with a different workdir; resolving against the process directory let a relative path escape into the user's own checkout.
 - **Trust is given to content, not to a path.** Anything a project can use to run code, instruct the model or loosen permissions must be listed by `src/project-items.ts`, or a `git pull` can change it unseen. Definitions read later in the session go through `readApprovedFile`.
+- **Project instructions come from `config.projectInstructions`, set by the trust gate.** Never read `CLAUDE.md`/`CLAW.md` from disk when building a prompt.
+- **Secret file names live in `src/secrets.ts`.** Read, Grep, the semantic index and worktree diffs all use that list.
 - **A tool that takes a path declares it in `paths()`.** The agent resolves links and asks when it leads outside the project (`src/access.ts`). Without `paths()` the check does not happen.
 - **Permission prompts are queued.** Tool calls run in parallel and the UI holds one prompt; a second one shown at once would lose the first.
 - **Nothing from the working directory may redirect the API key, loosen permissions or set process variables before trust.** `loadConfig()` parks such settings in `withheldProjectSettings`; `loadEnvFiles()` takes only an allowlist. Both fail closed for an entry point that never resolves trust.
