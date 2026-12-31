@@ -351,7 +351,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.9.0 | Trust and file access | project trust follows content, file tools ask before leaving the project, permission prompt fixes |
 | 0.10.0 | Instructions and secrets | project instructions need approval, secret files ask before being read and stay out of searches |
 | 0.11.0 | Full transcript audit | the audit covers tool output, message order and the system prompt; messages from slash commands are signed |
-| **0.11.1** | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
+| 0.11.1 | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
+| **0.12.0** | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
