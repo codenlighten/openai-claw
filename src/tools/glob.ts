@@ -18,7 +18,7 @@ export const globTool: Tool<{ pattern: string; path?: string }> = {
     required: ["pattern"],
   },
   async run(input, ctx) {
-    const cwd = path.resolve(input.path ?? ctx.config.workdir);
+    const cwd = path.resolve(ctx.config.workdir, input.path ?? ".");
     const entries = await fg(input.pattern, {
       cwd,
       absolute: true,

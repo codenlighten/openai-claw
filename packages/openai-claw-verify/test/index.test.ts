@@ -384,16 +384,43 @@ describe("session alignment", () => {
     expect(report.reasons.join(" ")).toContain("missing from the session transcript");
   });
 
-  it("tolerates a shortened transcript when the session was compacted", async () => {
-    const attestation = await sign([
-      leaf(0, "user_prompt", { content: "old turn" }),
-      leaf(1, "compaction", { beforeTokens: 100, afterTokens: 10 }),
-      leaf(2, "user_prompt", { content: "new turn" }),
-    ]);
-    const report = await verifyAttestation(attestation, {
-      sessionMessages: [{ role: "user", content: "new turn" }],
+  describe("after compaction", () => {
+    const summary = "<conversation-summary>\nrecap\n</conversation-summary>";
+    const compacted = () =>
+      sign([
+        leaf(0, "user_prompt", { content: "old turn" }),
+        leaf(1, "compaction", { content: summary }),
+        leaf(2, "user_prompt", { content: "new turn" }),
+        leaf(3, "assistant_text", { content: "ok" }),
+      ]);
+    const user = (content: string) => ({ role: "user" as const, content });
+    const ok = { role: "assistant" as const, content: "ok" };
+    const aligned = async (sessionMessages: any[]) =>
+      (await verifyAttestation(await compacted(), { sessionMessages })).checks.sessionAlignment;
+
+    it("accepts the summary in place of the turns it replaced", async () => {
+      expect(await aligned([user(summary), user("new turn"), ok])).toBe(true);
     });
-    expect(report.checks.sessionAlignment).toBe(true);
+    it("still notices a later message that was deleted", async () => {
+      expect(await aligned([user(summary), ok])).toBe(false);
+    });
+    it("notices a deleted, repeated or rewritten summary", async () => {
+      expect(await aligned([user("new turn"), ok])).toBe(false);
+      expect(await aligned([user(summary), user(summary), user("new turn"), ok])).toBe(false);
+      expect(await aligned([user("other recap"), user("new turn"), ok])).toBe(false);
+    });
+  });
+
+  it("accepts calls signed by claw 0.7.3, which dropped null arguments first", async () => {
+    const attestation = await sign([leaf(0, "tool_call", { name: "Read", input: { file_path: "a" }, callId: "c" })]);
+    const call = (args: string) => ({
+      sessionMessages: [
+        { role: "assistant" as const, content: null, tool_calls: [{ id: "c", function: { name: "Read", arguments: args } }] },
+      ],
+    });
+    expect((await verifyAttestation(attestation, call('{"file_path":"a","limit":null}'))).ok).toBe(true);
+    expect((await verifyAttestation(attestation, call('{"file_path":"b","limit":null}'))).ok).toBe(false);
+    expect((await verifyAttestation(attestation, call('{"file_path":"a","limit":5}'))).ok).toBe(false);
   });
 
   it("still reports transcript content the attestation never saw", async () => {

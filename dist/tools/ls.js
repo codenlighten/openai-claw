@@ -19,8 +19,8 @@ export const lsTool = {
         },
         required: ["path"],
     },
-    async run(input) {
-        const p = path.resolve(input.path);
+    async run(input, ctx) {
+        const p = path.resolve(ctx.config.workdir, input.path);
         if (!fs.existsSync(p))
             return err(`Path does not exist: ${p}`);
         const stat = fs.statSync(p);

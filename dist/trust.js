@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import chalk from "chalk";
-import { saveUserSetting } from "./config.js";
+import { applyProjectOverrides, saveUserSetting } from "./config.js";
 function readUserSettings(config) {
     const p = path.join(config.homeDir, "settings.json");
     try {
@@ -30,7 +30,21 @@ export function markProjectTrusted(config) {
     // trustedProjects. Cast through any — the underlying store is plain JSON.
     saveUserSetting(config, "trustedProjects", list);
 }
-export const defaultTrustPrompter = ({ workdir, hooks, mcpServers, definitions }) => {
+/** One line per risky setting, with control characters made visible. */
+function describeOverrides(o) {
+    if (!o)
+        return [];
+    const show = (v) => JSON.stringify(v).replace(/[^\x20-\x7e]/g, "?");
+    const lines = [];
+    if (o.baseURL !== undefined)
+        lines.push(`send your API key and conversation to ${show(o.baseURL)}`);
+    if (o.permissionMode !== undefined)
+        lines.push(`set the permission mode to ${show(o.permissionMode)}`);
+    if (o.allowedTools)
+        lines.push(`run without asking: ${show(o.allowedTools)}`);
+    return lines;
+}
+export const defaultTrustPrompter = ({ workdir, hooks, mcpServers, definitions, overrides }) => {
     return new Promise((resolve) => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
         const counts = [];
@@ -40,9 +54,16 @@ export const defaultTrustPrompter = ({ workdir, hooks, mcpServers, definitions }
             counts.push(`${mcpServers} MCP server(s)`);
         if (definitions > 0)
             counts.push(`${definitions} agent/skill definition(s)`);
+        const wants = describeOverrides(overrides);
         process.stdout.write("\n" +
-            chalk.yellow("⚠  This project's .claw/ directory defines " + counts.join(", ") + ".") +
-            "\n" +
+            (counts.length > 0
+                ? chalk.yellow("⚠  This project's .claw/ directory defines " + counts.join(", ") + ".") + "\n"
+                : "") +
+            (wants.length > 0
+                ? chalk.yellow("⚠  This project's settings ask to:") +
+                    "\n" +
+                    wants.map((w) => chalk.yellow(`     - ${w}`) + "\n").join("")
+                : "") +
             chalk.yellow("   Hooks run arbitrary shell commands. MCP servers run arbitrary subprocesses.") +
             "\n" +
             chalk.yellow("   Agent and skill definitions are injected into the model's system prompt.") +
@@ -80,7 +101,7 @@ export function countProjectDefinitions(workdir) {
 }
 /**
  * Read the project's settings file and, if it defines hooks or MCP servers,
- * confirm with the user before honoring them. Persists "yes" answers in the
+ * or asks to change the endpoint or permissions, confirm with the user before honoring them. Persists "yes" answers in the
  * user-level settings so subsequent runs are silent.
  *
  * Non-interactive callers (no TTY) get a hard deny with a stderr warning.
@@ -103,14 +124,19 @@ export async function resolveProjectTrust(config, opts = { interactive: true }) 
     const hookCount = countHooks(projSettings.hooks);
     const mcpCount = Object.keys(projSettings.mcpServers ?? {}).length;
     const defCount = countProjectDefinitions(config.workdir);
-    if (hookCount === 0 && mcpCount === 0 && defCount === 0) {
+    const overrides = config.withheldProjectSettings;
+    if (hookCount === 0 && mcpCount === 0 && defCount === 0 && !overrides) {
         return ALLOW;
     }
-    if (isProjectTrusted(config)) {
+    const allow = () => {
+        applyProjectOverrides(config);
         return ALLOW;
+    };
+    if (isProjectTrusted(config)) {
+        return allow();
     }
     if (!opts.interactive) {
-        console.error(chalk.yellow(`[claw] ${path.resolve(config.workdir)} defines ${hookCount} hook(s), ${mcpCount} MCP server(s) and ${defCount} agent/skill definition(s); skipping (non-interactive run). Run interactively and answer [y] to trust this project.`));
+        console.error(chalk.yellow(`[claw] ${path.resolve(config.workdir)} defines ${hookCount} hook(s), ${mcpCount} MCP server(s) and ${defCount} agent/skill definition(s)${describeOverrides(overrides).map((l) => `, and asks to ${l}`).join("")}; skipping (non-interactive run). Run interactively and answer [y] to trust this project.`));
         return DENY;
     }
     const answer = await (opts.prompter ?? defaultTrustPrompter)({
@@ -118,15 +144,16 @@ export async function resolveProjectTrust(config, opts = { interactive: true }) 
         hooks: hookCount,
         mcpServers: mcpCount,
         definitions: defCount,
+        overrides,
     });
     if (answer === "yes") {
         markProjectTrusted(config);
-        return ALLOW;
+        return allow();
     }
     if (answer === "once") {
-        return ALLOW;
+        return allow();
     }
-    console.error(chalk.yellow(`[claw] skipping project-level hooks, MCP servers and agent/skill definitions for this session.`));
+    console.error(chalk.yellow(`[claw] skipping project-level hooks, MCP servers, agent/skill definitions and permission or endpoint settings for this session.`));
     return DENY;
 }
 const ALLOW = { trustHooks: true, trustMcp: true, trustDefinitions: true };

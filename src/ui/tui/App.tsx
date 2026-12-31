@@ -95,7 +95,7 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }: AppP
       console.log = (...a: any[]) => buf.push(a.map(String).join(" "));
       let cmdError: string | null = null;
       try {
-        await cmd.run(args, { agent, config, permissions, exit, sessionRef: sessionRef.current, reviewRef });
+        await cmd.run(args, { agent, config, permissions, exit, sessionRef: sessionRef.current, reviewRef, attestor: sessionAttestor });
       } catch (e: any) {
         // try/finally without a catch restored console.log and then let the
         // rejection escape the submit handler.
@@ -135,7 +135,7 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }: AppP
       ? `${text}\n  attached: ${prepared.attachments.join(", ")}`
       : text;
     push({ kind: "user", id: nextId(), text: userLine });
-    sessionAttestor?.recordUserPrompt(text);
+    sessionAttestor?.recordUserPrompt(prepared.content);
     agent.pushUser(prepared.content);
 
     setBusy(true);

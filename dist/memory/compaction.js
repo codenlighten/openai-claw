@@ -131,7 +131,11 @@ export async function compactIfNeeded(messages, config, client, force = false, o
     // Summarization is a full model call. Without the signal, Ctrl-C during a
     // compaction waits for it to finish before anything notices.
     const res = await client.complete(summaryReq, [], { abortSignal });
-    const summary = res.content ?? "(compaction failed)";
+    // No summary, or half of one, must not replace the history it stands for.
+    if (!res.content?.trim() || res.finish_reason !== "stop") {
+        throw new Error("the model returned no complete summary; the conversation was left as it is");
+    }
+    const summary = res.content;
     const pinned = [
         request ? `Original request: ${request}` : "",
         todos ? `Plan in progress:\n${todos}` : "",

@@ -19,8 +19,8 @@ export const readTool = {
         },
         required: ["file_path"],
     },
-    async run(input) {
-        const fp = path.resolve(input.file_path);
+    async run(input, ctx) {
+        const fp = path.resolve(ctx.config.workdir, input.file_path);
         if (!fs.existsSync(fp))
             return err(`File does not exist: ${fp}`);
         const stat = fs.statSync(fp);
@@ -43,8 +43,13 @@ export const readTool = {
         }
         const text = fs.readFileSync(fp, "utf8");
         const lines = text.split("\n");
-        const start = (input.offset ?? 1) - 1;
-        const limit = input.limit ?? MAX_LINES;
+        // Models often send offset 0. Unclamped, that became slice(-1), which showed
+        // one blank line: the file looked empty and got overwritten.
+        const start = Math.max(0, Math.floor(input.offset ?? 1) - 1);
+        const limit = input.limit && input.limit > 0 ? Math.floor(input.limit) : MAX_LINES;
+        if (text.length > 0 && start >= lines.length) {
+            return err(`offset ${input.offset} is past the end of ${fp}, which has ${lines.length} line(s).`);
+        }
         const slice = lines.slice(start, start + limit);
         const rendered = slice
             .map((line, i) => {
@@ -53,7 +58,7 @@ export const readTool = {
             return `${String(num).padStart(6, " ")}\t${truncated}`;
         })
             .join("\n");
-        if (rendered.length === 0)
+        if (text.length === 0)
             return ok("(file is empty)");
         return ok(rendered);
     },

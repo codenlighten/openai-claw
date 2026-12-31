@@ -31,7 +31,12 @@ export function prepareUserMessage(input: string, config: ClawConfig): PreparedM
   const re = /(?:^|\s)@([^\s]+)/g;
   const refs: string[] = [];
   let m: RegExpExecArray | null;
-  while ((m = re.exec(input))) refs.push(m[1]);
+  while ((m = re.exec(input))) {
+    // "what is in @a.png?" means a.png, unless a file really has that name.
+    const trimmed = m[1].replace(/[?!.,;:)\]}'"]+$/, "");
+    const exists = (p: string) => fs.existsSync(path.resolve(config.workdir, p));
+    refs.push(trimmed && !exists(m[1]) && exists(trimmed) ? trimmed : m[1]);
+  }
 
   const seen = new Set<string>();
   const textAppends: string[] = [];

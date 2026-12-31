@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
+import { visibleText } from "../../permissions/index.js";
 export function PermissionPrompt({ pending }) {
     const [selected, setSelected] = useState(0);
     const choices = [
@@ -27,11 +28,11 @@ export function PermissionPrompt({ pending }) {
             "Tool: ",
             React.createElement(Text, { color: "cyan" }, pending.tool),
             " (",
-            pending.key,
+            visibleText(pending.key),
             ")"),
         React.createElement(Box, { marginTop: 1, flexDirection: "column" },
             React.createElement(Text, { dimColor: true }, "Input:"),
-            React.createElement(Text, null, truncate(JSON.stringify(pending.input, null, 2), 400))),
+            React.createElement(Text, null, describeInput(pending.tool, pending.input))),
         React.createElement(Box, { marginTop: 1, flexDirection: "column" }, choices.map((c, i) => (React.createElement(Text, { key: c.value, color: i === selected ? "green" : undefined },
             i === selected ? "› " : "  ",
             "[",
@@ -41,7 +42,14 @@ export function PermissionPrompt({ pending }) {
         React.createElement(Box, { marginTop: 1 },
             React.createElement(Text, { dimColor: true }, "\u2191/\u2193 to choose, Enter to confirm, or press the letter directly."))));
 }
+/** A shell command is shown whole: approving it means approving its tail too. */
+function describeInput(tool, input) {
+    const command = input?.command;
+    if (tool === "Bash" && typeof command === "string")
+        return visibleText(command);
+    return truncate(visibleText(JSON.stringify(input, null, 2) ?? ""), 400);
+}
 function truncate(s, n) {
-    return s.length > n ? s.slice(0, n) + "\n…" : s;
+    return s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters)` : s;
 }
 //# sourceMappingURL=PermissionPrompt.js.map

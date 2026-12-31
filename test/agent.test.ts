@@ -417,6 +417,20 @@ describe("Agent.run", () => {
     expect(events.some((e) => e.type === "compaction")).toBe(true);
   });
 
+  it("a PreCompact hook that blocks really stops the compaction", async () => {
+    const agent = new Agent({
+      config: cfg({ contextWindow: 10, compactThreshold: 0.01 }),
+      tools: [],
+      permissionCheck: async () => ({ allow: true }),
+      client: new ScriptedClient([textOnly("hello")]),
+      runHook: async () => [{ exitCode: 2, stdout: "", stderr: "no", blocked: true }],
+    });
+    for (let i = 0; i < 10; i++) agent.pushUser("filler ".repeat(50));
+    await agent.run(() => {});
+    expect(agent.conversation.filter((x) => x.role === "user")).toHaveLength(10);
+    expect(JSON.stringify(agent.conversation)).not.toContain("<conversation-summary>");
+  });
+
   it("replaceConversation preserves the system message", () => {
     const client = new ScriptedClient([]);
     const agent = new Agent({

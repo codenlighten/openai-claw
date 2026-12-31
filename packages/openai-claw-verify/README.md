@@ -18,7 +18,7 @@ npm install @smartledger.technology/openai-claw-verify
 | `leafContinuity` | leaves are sequenced 0..N-1 |
 | `merkleRoot` | recomputing `merkleRoot(hash(leaves))` matches `header.merkleRoot` — no leaf was added, removed, or modified |
 | `signature` | ML-DSA-65 (NIST FIPS-204, post-quantum) signature on `canonical-JSON(header)` verifies under the embedded public key — header is authentic |
-| `sessionAlignment` (optional) | hashing the user_prompt / assistant_text / tool_call payloads found in the session file matches the leaves' `payloadHash` values — the sidecar is bound to *this* session, not a forgery |
+| `sessionAlignment` (optional) | hashing the prompts, replies, tool calls and compaction summaries in the session file matches the leaves' `payloadHash` values, by content and count — the sidecar is bound to *this* session. Message order and tool output are not compared |
 | `anchorDigest` (when anchored) | the anchor's submitted digest equals `sha256(canonical-JSON(header))` — the anchor proves the **right** root |
 | `mcpProvenance` (when MCP used) | every `mcp__`-prefixed tool call has a preceding `mcp_attach` + `mcp_tool_offered` + `permission_decision` leaf in the sealed sequence |
 
@@ -55,7 +55,7 @@ Sidecars produced by `claw attest anchor` carry a public-blockchain anchor in th
 
 ## Standalone
 
-This package depends only on `@smartledger/crypto` (for the ML-DSA-65 signature suite) and Node 18's built-in `node:crypto` for sha256. It does **not** pull in OpenAI, ink, MCP, or any of claw's many feature dependencies. Total install footprint is small enough to drop into an air-gapped audit machine.
+This package depends only on `@smartledger/crypto` (for the ML-DSA-65 signature suite) and Node's built-in `node:crypto` for sha256. It does **not** pull in OpenAI, ink, MCP, or any of claw's many feature dependencies. Total install footprint is small enough to drop into an air-gapped audit machine.
 
 ## License
 

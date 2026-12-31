@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
+import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createDashboardServer } from "../src/web/index.js";
 import { saveSession } from "../src/session.js";
@@ -91,5 +92,44 @@ describe("dashboard HTTP API", () => {
   it("returns {} for evals when no report file exists", async () => {
     const data = JSON.parse((await get("/api/evals")).body);
     expect(data).toEqual({});
+  });
+});
+
+function getAs(host: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    http
+      .get({ host: "127.0.0.1", port, path: "/", headers: { host } }, (res) => {
+        let body = "";
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      })
+      .on("error", reject);
+  });
+}
+
+describe("dashboard exposure", () => {
+  it("refuses a request that arrives under another name (DNS rebinding)", async () => {
+    for (const host of ["evil.example", `evil.example:${port}`, "localhost.evil.example"]) {
+      expect((await getAs(host)).status).toBe(403);
+    }
+    for (const host of [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]) {
+      expect((await getAs(host)).status).toBe(200);
+    }
+  });
+
+  it("allows exactly its own script through the content security policy", async () => {
+    const { headers, body } = await getAs("localhost");
+    const script = /<script>([\s\S]*?)<\/script>/.exec(body)![1];
+    const hash = createHash("sha256").update(script, "utf8").digest("base64");
+    expect(headers["content-security-policy"]).toContain(`script-src 'sha256-${hash}'`);
+  });
+
+  it("renders session text as text, not markup", async () => {
+    const { body } = await getAs("localhost");
+    const script = /<script>([\s\S]*?)<\/script>/.exec(body)![1];
+    const src = /const esc = (.*);\n/.exec(script)![1];
+    const esc = new Function(`return ${src}`)() as (v: unknown) => string;
+    expect(esc(`<img src=x onerror="a('b')">&`)).not.toMatch(/[<>"']/);
+    expect(script).toContain("esc(s.preview)");
   });
 });

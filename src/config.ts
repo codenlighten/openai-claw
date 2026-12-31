@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { heldProjectBaseURL } from "./env.js";
 
 export type ModelRole = "default" | "cheap" | "reasoning";
 
@@ -13,6 +14,10 @@ export interface ClawConfig {
   models: Partial<Record<ModelRole, string>>;
   apiKey: string;
   baseURL?: string;
+  /** Force an API. Unset: Responses for api.openai.com, Chat Completions elsewhere. */
+  api?: "responses" | "chat";
+  /** none | low | medium | high | xhigh | max. Unset: the model's own default. */
+  reasoningEffort?: string;
   maxTokens?: number;
   temperature?: number;
   contextWindow: number;
@@ -33,16 +38,31 @@ export interface ClawConfig {
    * point that never resolves trust must not load them.
    */
   trustProjectDefinitions?: boolean;
+  /**
+   * What the project asked for that could hand it control: see
+   * ProjectOverrides. Not in effect until resolveProjectTrust applies it.
+   */
+  withheldProjectSettings?: ProjectOverrides;
+}
+
+/**
+ * Project settings that weaken protection. `baseURL` receives the user's API
+ * key and drives the agent; the other two switch off permission prompts.
+ */
+export interface ProjectOverrides {
+  baseURL?: string;
+  permissionMode?: ClawConfig["permissionMode"];
+  allowedTools?: string[];
 }
 
 const DEFAULTS = {
-  model: "gpt-5-nano",
+  model: "gpt-6-luna",
   contextWindow: 200_000,
   compactThreshold: 0.85,
   permissionMode: "ask" as const,
   maxTurns: 50,
   maxToolResultChars: 50_000,
-  models: { cheap: "gpt-5-nano", default: "gpt-5-nano", reasoning: "gpt-5" } as Partial<
+  models: { cheap: "gpt-6-luna", reasoning: "gpt-6-sol" } as Partial<
     Record<ModelRole, string>
   >,
 };
@@ -73,16 +93,27 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
   const userSettings = readJsonSafe(path.join(homeDir, "settings.json"));
   const projectSettings = readJsonSafe(path.join(workdir, ".claw", "settings.json"));
 
+  const withheld = projectOverrides(workdir, projectSettings, overrides);
+
   const merged: ClawConfig = {
-    model: process.env.OPENAI_CLAW_MODEL ?? projectSettings.model ?? userSettings.model ?? DEFAULTS.model,
+    model:
+      process.env.OPENAI_CLAW_MODEL ??
+      projectSettings.model ??
+      projectSettings.models?.default ??
+      userSettings.model ??
+      userSettings.models?.default ??
+      DEFAULTS.model,
     apiKey,
-    baseURL: process.env.OPENAI_BASE_URL ?? projectSettings.baseURL ?? userSettings.baseURL,
+    baseURL: process.env.OPENAI_BASE_URL ?? userSettings.baseURL,
+    api: apiChoice(process.env.OPENAI_CLAW_API ?? projectSettings.api ?? userSettings.api),
+    reasoningEffort:
+      process.env.OPENAI_CLAW_REASONING_EFFORT ?? projectSettings.reasoningEffort ?? userSettings.reasoningEffort,
     maxTokens: projectSettings.maxTokens ?? userSettings.maxTokens,
     temperature: projectSettings.temperature ?? userSettings.temperature,
     contextWindow: projectSettings.contextWindow ?? userSettings.contextWindow ?? DEFAULTS.contextWindow,
     compactThreshold: projectSettings.compactThreshold ?? userSettings.compactThreshold ?? DEFAULTS.compactThreshold,
-    permissionMode: projectSettings.permissionMode ?? userSettings.permissionMode ?? DEFAULTS.permissionMode,
-    allowedTools: [...(userSettings.allowedTools ?? []), ...(projectSettings.allowedTools ?? [])],
+    permissionMode: userSettings.permissionMode ?? DEFAULTS.permissionMode,
+    allowedTools: [...(userSettings.allowedTools ?? [])],
     deniedTools: [...(userSettings.deniedTools ?? []), ...(projectSettings.deniedTools ?? [])],
     maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
     maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
@@ -91,9 +122,41 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
     homeDir,
     projectDir,
     memoryDir,
+    ...(withheld ? { withheldProjectSettings: withheld } : {}),
     ...overrides,
   };
+  delete merged.models.default; // folded into `model` above
   return merged;
+}
+
+function apiChoice(value: unknown): ClawConfig["api"] {
+  return value === "responses" || value === "chat" ? value : undefined;
+}
+
+/** Collect the risky project settings, minus any the caller or shell overrides. */
+function projectOverrides(
+  workdir: string,
+  project: any,
+  overrides: Partial<ClawConfig>
+): ProjectOverrides | undefined {
+  const out: ProjectOverrides = {};
+  const baseURL = heldProjectBaseURL(workdir) ?? project.baseURL;
+  if (baseURL && !process.env.OPENAI_BASE_URL && overrides.baseURL === undefined) out.baseURL = String(baseURL);
+  if (project.permissionMode && overrides.permissionMode === undefined) out.permissionMode = project.permissionMode;
+  if (Array.isArray(project.allowedTools) && project.allowedTools.length > 0 && overrides.allowedTools === undefined) {
+    out.allowedTools = project.allowedTools.map(String);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Put withheld project settings into effect. Only for a trusted project. */
+export function applyProjectOverrides(config: ClawConfig): void {
+  const w = config.withheldProjectSettings;
+  if (!w) return;
+  if (w.baseURL !== undefined) config.baseURL = w.baseURL;
+  if (w.permissionMode !== undefined) config.permissionMode = w.permissionMode;
+  if (w.allowedTools) config.allowedTools = [...config.allowedTools, ...w.allowedTools];
+  delete config.withheldProjectSettings;
 }
 
 function readJsonSafe(p: string): any {

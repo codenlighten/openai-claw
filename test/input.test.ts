@@ -43,6 +43,11 @@ function cfg(): ClawConfig {
 }
 
 describe("prepareUserMessage", () => {
+  it("ignores punctuation after a path", () => {
+    expect(prepareUserMessage("what is in @hello.txt?", cfg()).attachments).toHaveLength(1);
+    expect(Array.isArray(prepareUserMessage("(see @tiny.png).", cfg()).content)).toBe(true);
+  });
+
   it("returns plain string when no @refs", () => {
     const r = prepareUserMessage("hello", cfg());
     expect(r.content).toBe("hello");

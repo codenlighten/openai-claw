@@ -35,17 +35,25 @@ export class Attestor {
         };
         this.leaves.push(leaf);
     }
+    recordCall(name, input, callId) {
+        if (callId)
+            this.toolInputs.set(callId, input);
+        this.record("tool_call", { name, input, callId });
+    }
     onAgentEvent(evt) {
         switch (evt.type) {
             case "tool_call": {
                 const d = evt.data;
-                if (d.callId)
-                    this.toolInputs.set(d.callId, d.input);
-                this.record("tool_call", { name: d.name, input: d.input, callId: d.callId });
+                this.recordCall(d.name, "sentInput" in d ? d.sentInput : d.input, d.callId);
                 return true;
             }
             case "tool_result": {
                 const d = evt.data;
+                // A call refused before it ran has no tool_call event, but the
+                // transcript holds it, so it needs its leaf.
+                if (d.callId && "sentInput" in d && !this.toolInputs.has(d.callId)) {
+                    this.recordCall(d.name, d.sentInput, d.callId);
+                }
                 const input = d.callId ? this.toolInputs.get(d.callId) : undefined;
                 this.record("tool_result", {
                     name: d.name,
@@ -59,9 +67,16 @@ export class Attestor {
             case "text":
                 this.record("assistant_text", { content: evt.data });
                 return true;
-            case "compaction":
-                this.record("compaction", evt.data);
+            case "compaction": {
+                const d = evt.data;
+                // A compaction leaf tells the verifier that messages were dropped by
+                // design. A skipped one dropped nothing and must not say so.
+                if (d.skipped)
+                    this.record("error", { message: `compaction skipped: ${d.skipped}` });
+                else
+                    this.record("compaction", { content: d.summary });
                 return true;
+            }
             case "error":
                 this.record("error", { message: String(evt.data) });
                 return true;

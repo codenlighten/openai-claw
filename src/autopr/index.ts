@@ -119,15 +119,15 @@ export async function runAutoPr(
   // is configured.
   const { SessionAttestor } = await import("../attest/index.js");
   const attestor = new SessionAttestor(runConfig, { quietWhenNoIdentity: true });
-  attestor.recordUserPrompt(task);
 
-  agent.pushUser(
+  const prompt =
     `You are running in --auto-pr mode. Complete this task end to end:\n\n${task}\n\nGuidelines:\n` +
       `- Use the tools available to read, edit, and run tests as needed.\n` +
       `- Keep the change minimal and focused on the task.\n` +
       `- Do not commit or push — the wrapper will commit and open a PR.\n` +
-      `- End with a one-paragraph summary describing what changed and how to verify.`
-  );
+      `- End with a one-paragraph summary describing what changed and how to verify.`;
+  attestor.recordUserPrompt(prompt);
+  agent.pushUser(prompt);
 
   console.error(chalk.dim(`[auto-pr] worktree=${wtDir}`));
   console.error(chalk.dim(`[auto-pr] branch=${branch} base=${base}`));

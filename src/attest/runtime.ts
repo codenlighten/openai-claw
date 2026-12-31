@@ -3,6 +3,7 @@ import path from "node:path";
 import chalk from "chalk";
 import type { ClawConfig } from "../config.js";
 import type { AgentEvent } from "../agent.js";
+import type { ContentPart } from "../client.js";
 import { Attestor } from "./attestor.js";
 import { loadIdentity } from "./identity.js";
 
@@ -34,7 +35,9 @@ export interface SessionAttestorOptions {
  */
 export class SessionAttestor {
   private attestor: Attestor | null = null;
-  readonly status: "active" | "no-identity" | "resumed" | "disabled";
+  /** MCP leaves to repeat when a new session starts in this process. */
+  private mcp: Parameters<SessionAttestor["recordMcpServers"]> | null = null;
+  status: "active" | "no-identity" | "resumed" | "disabled";
 
   constructor(private config: ClawConfig, opts: SessionAttestorOptions = {}) {
     if (opts.disabled) {
@@ -73,8 +76,25 @@ export class SessionAttestor {
     return this.attestor?.leafCount ?? 0;
   }
 
-  recordUserPrompt(text: string): void {
-    this.attestor?.record("user_prompt", { content: text });
+  /** Pass the message as sent, attachments included: that is what gets saved. */
+  recordUserPrompt(content: string | ContentPart[]): void {
+    this.attestor?.record("user_prompt", { content });
+  }
+
+  /** The conversation was emptied: sign what follows as a new session. */
+  restart(): void {
+    const id = this.status === "disabled" ? null : loadIdentity(this.config);
+    if (!id) return;
+    this.attestor = new Attestor(id);
+    this.status = "active";
+    if (this.mcp) this.recordMcpServers(...this.mcp);
+  }
+
+  /** Another session was loaded: its history was not observed here, so don't sign it. */
+  stop(): void {
+    if (this.status !== "active") return;
+    this.attestor = null;
+    this.status = "resumed";
   }
 
   onAgentEvent(evt: AgentEvent): void {
@@ -102,6 +122,7 @@ export class SessionAttestor {
     }>,
     trustedByProject = true
   ): void {
+    this.mcp = [servers, trustedByProject];
     if (!this.attestor) return;
     for (const s of servers) {
       this.attestor.record("mcp_attach", {

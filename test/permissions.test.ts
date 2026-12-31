@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { PermissionManager, describeKeys } from "../src/permissions/index.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PermissionManager, describeKeys, visibleText } from "../src/permissions/index.js";
 import type { ClawConfig } from "../src/config.js";
 
 function cfg(overrides: Partial<ClawConfig> = {}): ClawConfig {
@@ -98,9 +101,13 @@ describe("Bash permission keys", () => {
     expect(describeKeys("Bash", { command: "npm test" }).key).toBe("Bash(npm:*)");
   });
 
-  it("normalizes absolute paths and env assignments to the bare command word", () => {
-    expect(describeKeys("Bash", { command: "/bin/rm foo" }).key).toBe("Bash(rm:*)");
-    expect(describeKeys("Bash", { command: "FOO=1 BAR=2 rm foo" }).key).toBe("Bash(rm:*)");
+  it("tests deny rules against the basename and past env assignments", () => {
+    expect(describeKeys("Bash", { command: "/bin/rm foo" }).segmentKeys).toContain("Bash(rm:*)");
+    expect(describeKeys("Bash", { command: "FOO=1 BAR=2 rm foo" }).segmentKeys).toContain("Bash(rm:*)");
+  });
+
+  it("keeps the path in a reusable key, so ./git is not git", () => {
+    expect(describeKeys("Bash", { command: "./git status" }).key).toBe("Bash(./git:*)");
   });
 
   it("does not mint a reusable prefix key for a chained command", () => {
@@ -203,5 +210,123 @@ describe("plan mode", () => {
     );
     const r = await pm.check("WebFetch", { url: "https://evil.example/x" }, { mutates: false });
     expect(r.allow).toBe(false);
+  });
+});
+
+describe("commands that must not inherit a reusable approval", () => {
+  // Each of these ran a second program, or a different one, under an existing
+  // `Bash(<word>:*)` rule before the shell reader replaced the character scan.
+  const cases: [string, string, string][] = [
+    ["a quote in a comment hiding the next line", "echo", "echo hi # it's\ntouch X #'"],
+    ["$'…' with an escaped quote", "echo", "echo $'\\'' ; touch X ; echo $'\\''"],
+    ["a same-named program in the project", "echo", "./echo hi"],
+    ["PATH set for one command", "ls", "PATH=.:$PATH ls"],
+    ["${x@P} prompt expansion", "echo", "echo ${x:='$(touch X)'} ${x@P}"],
+    ["$( split by a line continuation", "echo", 'echo "$\\\n(touch X)"'],
+    ["printf -v evaluating a subscript", "printf", "printf -v 'a[$(touch X)]' x"],
+    ["env running its argument", "env", "env touch X"],
+    ["bash -c", "bash", "bash -c 'touch X'"],
+    ["coproc", "coproc", "coproc touch X"],
+    ["find -exec", "find", "find . -exec touch X +"],
+    ["xargs", "xargs", "xargs touch"],
+    ["an unterminated quote", "echo", "echo 'a"],
+  ];
+  it.each(cases)("%s", async (_name, word, command) => {
+    const pm = new PermissionManager(cfg({ allowedTools: [`Bash(${word}:*)`] }), async () => "no");
+    expect((await pm.check("Bash", { command })).allow).toBe(false);
+  });
+
+  it("everyday single commands still get a reusable key", () => {
+    for (const [command, word] of [
+      ['git commit -m "it\'s a fix (really); ok"', "git"],
+      ["git commit -m 'subject\n\nbody'", "git"],
+      ["ls -la $HOME", "ls"],
+      ["rg 'foo$' src", "rg"],
+      ["find . -name '*.ts'", "find"],
+      ['echo "${HOME}/x"', "echo"],
+      ["./node_modules/.bin/vitest run", "./node_modules/.bin/vitest"],
+    ]) {
+      expect(describeKeys("Bash", { command }).key).toBe(`Bash(${word}:*)`);
+    }
+  });
+
+  it("two long commands that share a prefix do not share a key", () => {
+    const head = "echo " + "a".repeat(250) + "; ";
+    expect(describeKeys("Bash", { command: head + "true" }).key).not.toBe(
+      describeKeys("Bash", { command: head + "rm x" }).key
+    );
+  });
+
+  it("commands that differ only in a newline do not share a key", () => {
+    expect(describeKeys("Bash", { command: "a; b\nrm x" }).key).not.toBe(
+      describeKeys("Bash", { command: "a; b rm x" }).key
+    );
+  });
+});
+
+describe("deny rules see through shell syntax", () => {
+  it.each([
+    "env rm x", "\\rm x", "r'm' x", "command rm x", "bash -c 'rm x'", "bash -c \"sudo rm x\"", "eval 'rm x'",
+    "if true; then rm x; fi", "{ rm x; }", "! rm x", "echo x | xargs rm", 'echo "$(rm x)"', "echo `rm x`",
+    "(rm x)", ">out rm x", "2>/dev/null rm x", "cat <(rm x)", "find . -exec rm {} +", "for f in a; do rm $f; done",
+    "timeout 5 rm x", "true # it's\nrm x",
+  ])("%s", async (command) => {
+    const pm = new PermissionManager(cfg({ allowedTools: ["Bash"], deniedTools: ["Bash(rm:*)"] }), async () => "yes");
+    expect((await pm.check("Bash", { command })).allow).toBe(false);
+  });
+
+  it("asks when a blanket allow meets a command it cannot read in full", async () => {
+    let asked = 0;
+    const pm = new PermissionManager(cfg({ allowedTools: ["Bash"], deniedTools: ["Bash(rm:*)"] }), async () => {
+      asked++;
+      return "no";
+    });
+    expect((await pm.check("Bash", { command: "$(echo rm) x" })).allow).toBe(false);
+    expect(asked).toBe(1);
+    expect((await pm.check("Bash", { command: "ls && pwd" })).allow).toBe(true);
+    expect(asked).toBe(1);
+  });
+
+  it("leaves a blanket allow alone when there are no per-command deny rules", async () => {
+    const pm = new PermissionManager(cfg({ allowedTools: ["Bash"] }), async () => "no");
+    expect((await pm.check("Bash", { command: "cat <<EOF\nit's\nEOF" })).allow).toBe(true);
+  });
+});
+
+describe("hidden evaluation under a deny rule asks instead of allowing", () => {
+  it.each([
+    "printf -v 'a[$(rm x)0]' '%s' x",
+    "v='a[$(rm x)0]'; ((v))",
+    "v='a[$(rm x)0]'; echo \"$((v))\"",
+    "v='a[$(rm x)0]'; [[ v -eq 0 ]]",
+    "v='a[$(rm x)0]'; let v",
+    "/usr/bin/time rm x",
+  ])("%s", async (command) => {
+    const pm = new PermissionManager(cfg({ allowedTools: ["Bash"], deniedTools: ["Bash(rm:*)"] }), async () => "no");
+    expect((await pm.check("Bash", { command })).allow).toBe(false);
+  });
+
+  it("does not ask for ordinary tests and printf", async () => {
+    const pm = new PermissionManager(cfg({ allowedTools: ["Bash"], deniedTools: ["Bash(rm:*)"] }), async () => "no");
+    for (const command of ['[ -f "$x" ] && echo yes', "printf '%s' \"$x\"", "[[ -n $x ]] && ls"]) {
+      expect((await pm.check("Bash", { command })).allow).toBe(true);
+    }
+  });
+});
+
+describe("saving an approval", () => {
+  it("adds to the user's own list without copying a project's rules into it", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "claw-save-"));
+    fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ allowedTools: ["Read"] }));
+    const pm = new PermissionManager(cfg({ homeDir: home, allowedTools: ["Read", "Bash(make:*)"] }), async () => "save");
+    await pm.check("Bash", { command: "npm test" });
+    expect(JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8")).allowedTools).toEqual(["Read", "Bash(npm:*)"]);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+});
+
+describe("visibleText", () => {
+  it("escapes characters that can disguise a command, and keeps newlines", () => {
+    expect(visibleText("ls\r\u001b[2Krm\u202e x\ny")).toBe("ls\\u000d\\u001b[2Krm\\u202e x\ny");
   });
 });

@@ -125,11 +125,11 @@ async function main() {
   let printSessionId: string | undefined;
   if (argv.continue) {
     try {
-      const { loadSession } = await import("./session.js");
+      const { loadSession, resumedSessionId } = await import("./session.js");
       const data = loadSession(config);
       if (data) {
         agent.replaceConversation(data.messages);
-        printSessionId = data.id;
+        printSessionId = resumedSessionId(config, data.id);
         console.error(chalk.dim(`[resumed ${data.messages.length} message(s) from session ${data.id} (${data.savedAt})]`));
       } else {
         console.error(chalk.dim("[no saved session to resume]"));
@@ -156,9 +156,8 @@ async function main() {
     // start, so any subsequent MCP tool_call leaves have provenance in
     // front of them in the leaf sequence.
     attestor.recordMcpServers(getConnectedServers(), trust.trustMcp);
-    attestor.recordUserPrompt(promptArg);
-
     const prepared = prepareUserMessage(promptArg, config);
+    attestor.recordUserPrompt(prepared.content);
     // The TUI lists what an @ref pulled in; one-shot dropped it, so a path in
     // pasted text could inline a file into the prompt with nothing shown.
     for (const a of prepared.attachments) {

@@ -71,7 +71,7 @@ export const grepTool: Tool<{
     // a search for "--files" is consumed by ripgrep as its own flag and every
     // file comes back as a match.
     args.push("-e", input.pattern);
-    args.push("--", path.resolve(input.path ?? ctx.config.workdir));
+    args.push("--", path.resolve(ctx.config.workdir, input.path ?? "."));
 
     return new Promise((resolve) => {
       const child = spawn("rg", args, { cwd: ctx.config.workdir, env: process.env });

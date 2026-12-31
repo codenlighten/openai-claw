@@ -17,8 +17,8 @@ export const writeTool: Tool<{ file_path: string; content: string }> = {
     },
     required: ["file_path", "content"],
   },
-  async run(input) {
-    const fp = path.resolve(input.file_path);
+  async run(input, ctx) {
+    const fp = path.resolve(ctx.config.workdir, input.file_path);
     const dir = path.dirname(fp);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     try {
@@ -33,7 +33,7 @@ export const writeTool: Tool<{ file_path: string; content: string }> = {
       const summary = existed
         ? `Overwrote ${fp} (${content.length} bytes)${keepCRLF ? " [kept CRLF line endings]" : ""}`
         : `Created ${fp} (${content.length} bytes)`;
-      const patch = createPatch(path.relative(process.cwd(), fp), before, content, "", "");
+      const patch = createPatch(path.relative(ctx.config.workdir, fp), before, content, "", "");
       return { content: summary, display: patch };
     } catch (e: any) {
       return err(`Failed to write ${fp}: ${e?.message ?? String(e)}`);

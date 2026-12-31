@@ -132,6 +132,15 @@ export function sanitizeMessages(messages: ChatMessage[]): { injected: number; d
   return { injected, dropped, reordered };
 }
 
+function parseSentInput(args: string | undefined): unknown {
+  if (!args) return {};
+  try {
+    return JSON.parse(args);
+  } catch {
+    return args;
+  }
+}
+
 /**
  * Walk a parsed tool-call input and replace `null` with `undefined` so tools
  * written against the original (non-strict) schema don't have to special-case
@@ -316,7 +325,7 @@ export class Agent {
   }
 
   /** Force a compaction pass right now, regardless of threshold. Returns [before, after] tokens or null. */
-  async forceCompact(): Promise<{ before: number; after: number } | null> {
+  async forceCompact(): Promise<{ before: number; after: number; summary: string } | null> {
     const before = this.lastPromptTokens ?? estimateTokens(this.messages);
     let compacted: ChatMessage[] | null = null;
     try {
@@ -334,7 +343,7 @@ export class Agent {
     if (!compacted) return null;
     this.messages = compacted;
     this.lastPromptTokens = undefined;
-    return { before, after: estimateTokens(this.messages) };
+    return { before, after: estimateTokens(this.messages), summary: this.messages[1].content as string };
   }
 
   clear(keepSystem = true): void {
@@ -376,16 +385,18 @@ export class Agent {
 
       // Compact context if approaching limit. PreCompact hook may veto.
       const before = this.lastPromptTokens ?? estimateTokens(this.messages);
-      if (this.opts.runHook) {
+      const limit = Math.floor(this.opts.config.contextWindow * this.opts.config.compactThreshold);
+      let vetoed = false;
+      if (this.opts.runHook && before >= limit) {
         // Same hardening as the tool-use hooks: a throwing hook must not take
         // the run down.
         try {
           const outcomes = await this.opts.runHook("PreCompact", {
             tokens: before,
-            limit: Math.floor(this.opts.config.contextWindow * this.opts.config.compactThreshold),
+            limit,
           });
-          const blocked = outcomes.some((o) => o.blocked);
-          if (blocked) {
+          vetoed = outcomes.some((o) => o.blocked);
+          if (vetoed) {
             handler({ type: "compaction", data: { skipped: "blocked by PreCompact hook" } });
           }
         } catch (e: any) {
@@ -396,19 +407,21 @@ export class Agent {
       // abort is the caller stopping the run; anything else is not worth losing
       // the turn over, since the request may still fit unsummarized.
       try {
-        const compacted = await compactIfNeeded(
-          this.messages,
-          this.opts.config,
-          this.client,
-          false,
-          this.lastPromptTokens,
-          abortSignal
-        );
+        const compacted = vetoed
+          ? null
+          : await compactIfNeeded(
+              this.messages,
+              this.opts.config,
+              this.client,
+              false,
+              this.lastPromptTokens,
+              abortSignal
+            );
         if (compacted) {
           const after = estimateTokens(compacted);
           this.messages = compacted;
           this.lastPromptTokens = undefined;
-          handler({ type: "compaction", data: { beforeTokens: before, afterTokens: after } });
+          handler({ type: "compaction", data: { beforeTokens: before, afterTokens: after, summary: compacted[1].content } });
         }
       } catch (e: any) {
         if (abortSignal?.aborted) {
@@ -487,6 +500,7 @@ export class Agent {
         role: "assistant",
         content: completion.content,
         tool_calls: completion.tool_calls.length > 0 ? completion.tool_calls : undefined,
+        ...(completion.replay ? { replay: completion.replay } : {}),
       });
 
       if (completion.content) {
@@ -541,20 +555,25 @@ export class Agent {
     ctx: ToolContext,
     handler: AgentEventHandler
   ): Promise<string> {
-    const tool = this.toolsByName.get(call.function.name);
-    if (!tool) {
-      const msg = `Tool not found: ${call.function.name}`;
-      handler({ type: "tool_result", data: { name: call.function.name, content: msg, isError: true } });
+    // The arguments exactly as the transcript holds them. The attestor signs
+    // these, because that is all an auditor can recompute from session.json.
+    const sentInput = parseSentInput(call.function.arguments);
+    const reject = (msg: string) => {
+      handler({
+        type: "tool_result",
+        data: { name: call.function.name, content: msg, isError: true, callId: call.id, sentInput },
+      });
       return msg;
-    }
+    };
+
+    const tool = this.toolsByName.get(call.function.name);
+    if (!tool) return reject(`Tool not found: ${call.function.name}`);
 
     let parsedInput: any;
     try {
       parsedInput = call.function.arguments ? JSON.parse(call.function.arguments) : {};
     } catch (e: any) {
-      const msg = `Invalid JSON arguments for ${tool.name}: ${e?.message ?? String(e)}`;
-      handler({ type: "tool_result", data: { name: tool.name, content: msg, isError: true } });
-      return msg;
+      return reject(`Invalid JSON arguments for ${tool.name}: ${e?.message ?? String(e)}`);
     }
 
     // Validate against the tool's schema BEFORE calling run(). Missing required
@@ -563,11 +582,7 @@ export class Agent {
     // Validation must run BEFORE null-normalization — strict-mode optional fields
     // arrive as legitimate nulls that we must NOT confuse with truly-missing keys.
     const validationError = validateToolInput(parsedInput, tool.parameters);
-    if (validationError) {
-      const msg = `${tool.name}: ${validationError}`;
-      handler({ type: "tool_result", data: { name: tool.name, content: msg, isError: true, callId: call.id } });
-      return msg;
-    }
+    if (validationError) return reject(`${tool.name}: ${validationError}`);
 
     // Strict-mode schemas force optional fields to be present (often as null).
     // Tools were written against the non-strict shape, so collapse nulls back
@@ -576,7 +591,7 @@ export class Agent {
 
     handler({
       type: "tool_call",
-      data: { name: tool.name, input: parsedInput, preview: tool.preview?.(parsedInput), callId: call.id },
+      data: { name: tool.name, input: parsedInput, preview: tool.preview?.(parsedInput), callId: call.id, sentInput },
     });
 
     // PreToolUse hook — exit code 2 vetoes the call entirely. A throwing
