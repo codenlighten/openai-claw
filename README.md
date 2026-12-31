@@ -64,7 +64,8 @@ ots verify -d $(jq -r .anchor.digest <session-id>.attest.json) proofs/<session-i
 3. **The Merkle root was signed by the local ML-DSA-65 identity.** Post-quantum (NIST FIPS-204) signature verifies under the public key embedded in the sidecar.
 4. **The `.ots` files are independently parseable** by the standard OpenTimestamps tool — claw is not in the verification path.
 5. **The audit-side package verifies without trusting the runtime agent.** `@smartledger.technology/openai-claw-verify` has zero dependency on claw, OpenAI, or the model.
-6. **That every MCP tool call was preceded by an attachment, an advertisement and a consent record.** When the agent uses an `mcp__<server>__<tool>` capability, `mcp_attach`, `mcp_tool_offered` and `permission_decision` leaves — carrying the server fingerprint, the tool schema hash and the consent decision — are signed into the same Merkle tree ahead of the call. The `mcpProvenance` check is **structural**: it proves those leaves exist in that order. See "What is not proven" for the limit.
+6. **The transcript is exactly what was signed.** When `session.json` is present, `sessionAlignment` fails on any change to the conversation: a prompt, reply, tool call or tool result that was edited, moved, added or removed, or a different system prompt. It names the message when it can.
+7. **That every MCP tool call was preceded by an attachment, an advertisement and a consent record.** When the agent uses an `mcp__<server>__<tool>` capability, `mcp_attach`, `mcp_tool_offered` and `permission_decision` leaves — carrying the server fingerprint, the tool schema hash and the consent decision — are signed into the same Merkle tree ahead of the call. The `mcpProvenance` check is **structural**: it proves those leaves exist in that order. See "What is not proven" for the limit.
 
 ## What is not proven
 
@@ -77,8 +78,9 @@ This honesty is what makes the project defensible:
 5. **Bitcoin block confirmation, immediately.** Initial OTS proofs are pending — they become Bitcoin-confirmed after the calendars' daily merge (~3 hours). Run `ots upgrade <file>.ots` after that to fetch the completed proof, then `ots verify -d <digest> <file>.ots`. Confirming the block itself needs a Bitcoin node; `claw attest export-ots` prints the exact commands with the digest filled in.
 6. **That an MCP tool call's provenance leaves describe *that* call.** Leaves store payload *hashes*, so the verifier cannot read them: it confirms an `mcp_attach`, an `mcp_tool_offered` and a `permission_decision` precede each MCP call, but not that they refer to the same server and tool, nor that the consent was granted rather than refused. Binding them by content requires `session.json` to record MCP events too — tracked for a follow-up.
 7. **Anything about the transcript, unless you supply it.** The signature covers leaf hashes, not session text. `claw audit verify` only reports `sessionAlignment` when the matching `session.json` is present; without it, a verified sidecar says a session of that shape occurred, not what was in it.
-8. **The model's reasoning.** With reasoning models, `session.json` also holds encrypted reasoning items so a session can resume. They are opaque, have no leaves of their own, and the audit ignores them.
-9. **Message order and tool output.** `sessionAlignment` compares prompts, replies, tool calls and compaction summaries by content and count. It does not notice messages that were only reordered, or an edited tool result (transcripts store tool output truncated). After a compaction, messages from before it are vouched for only by the signed summary.
+8. **The model's reasoning.** With reasoning models, `session.json` also holds encrypted reasoning items so a session can resume. The audit notices if they change, but nobody except the provider can read them.
+9. **What was said before a compaction.** Compaction replaces older messages with a summary. The summary is signed; the messages it replaced are no longer in the transcript, so nothing can be compared.
+10. **Order and tool output in older sessions.** Sessions signed before claw 0.11 did not record enough to check these. They still verify, and `claw audit verify` says what was not compared.
 
 ---
 

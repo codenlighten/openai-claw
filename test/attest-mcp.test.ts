@@ -82,7 +82,7 @@ describe("SessionAttestor.recordMcpServers", () => {
     // Expected: 1 attach + 2 offers + 1 consent = 4 leaves.
     expect(sa.leafCount).toBe(4);
 
-    const sidecarPath = await sa.writeSidecar("s1");
+    const sidecarPath = await sa.writeSidecar("s1", []);
     expect(sidecarPath).toBeTruthy();
     const attestation = JSON.parse(fs.readFileSync(sidecarPath!, "utf8"));
     const kinds = attestation.leaves.map((l: any) => l.kind);

@@ -102,7 +102,7 @@ export async function runAutoPr(config, task, opts = {}) {
         `- Keep the change minimal and focused on the task.\n` +
         `- Do not commit or push — the wrapper will commit and open a PR.\n` +
         `- End with a one-paragraph summary describing what changed and how to verify.`;
-    attestor.recordUserPrompt(prompt);
+    agent.recorder = attestor;
     agent.pushUser(prompt);
     console.error(chalk.dim(`[auto-pr] worktree=${wtDir}`));
     console.error(chalk.dim(`[auto-pr] branch=${branch} base=${base}`));
@@ -132,7 +132,7 @@ export async function runAutoPr(config, task, opts = {}) {
     try {
         const saved = saveSession(runConfig, agent.conversation);
         if (attestor.enabled) {
-            sidecar = await attestor.writeSidecar(saved.id);
+            sidecar = await attestor.writeSidecar(saved.id, agent.conversation);
             if (sidecar) {
                 console.error(chalk.dim(`[attest] signed ${attestor.leafCount} leaf(s) → ${path.basename(sidecar)}`));
             }

@@ -139,7 +139,6 @@ export async function startRepl({ agent, config, permissions, sessionAttestor })
         if (prepared.attachments.length) {
             console.log(chalk.dim(`  attached: ${prepared.attachments.join(", ")}`));
         }
-        sessionAttestor?.recordUserPrompt(prepared.content);
         agent.pushUser(prepared.content);
         aborter = new AbortController();
         const baseHandler = makeEventHandler(hooks);
@@ -164,7 +163,7 @@ export async function startRepl({ agent, config, permissions, sessionAttestor })
             }
             catch { }
             if (savedId && sessionAttestor?.enabled) {
-                const sidecar = await sessionAttestor.writeSidecar(savedId);
+                const sidecar = await sessionAttestor.writeSidecar(savedId, agent.conversation);
                 if (sidecar) {
                     console.log(chalk.dim(`[attest] ${sessionAttestor.leafCount} leaf(s) signed`));
                 }

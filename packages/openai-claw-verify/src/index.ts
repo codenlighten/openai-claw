@@ -12,7 +12,7 @@ export {
   verifyMerkleProof,
 } from "./merkle.js";
 
-export { verifyAttestation } from "./verify.js";
+export { verifyAttestation, parseArguments } from "./verify.js";
 
 export type {
   Leaf,

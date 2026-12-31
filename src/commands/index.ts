@@ -358,7 +358,7 @@ export const builtinCommands: SlashCommand[] = [
     async run(_args, ctx) {
       const { id, file } = saveSession(ctx.config, ctx.agent.conversation, ctx.sessionRef?.current);
       if (ctx.sessionRef) ctx.sessionRef.current = id;
-      await ctx.attestor?.writeSidecar(id);
+      await ctx.attestor?.writeSidecar(id, ctx.agent.conversation);
       console.log(chalk.dim(`saved → ${file}`));
     },
   },
@@ -368,7 +368,7 @@ export const builtinCommands: SlashCommand[] = [
     async run(_args, ctx) {
       const { id } = forkSession(ctx.config, ctx.agent.conversation);
       if (ctx.sessionRef) ctx.sessionRef.current = id;
-      await ctx.attestor?.writeSidecar(id);
+      await ctx.attestor?.writeSidecar(id, ctx.agent.conversation);
       console.log(chalk.dim(`forked to ${id}`));
     },
   },
@@ -406,7 +406,6 @@ export const builtinCommands: SlashCommand[] = [
       if (!r) {
         console.log(chalk.dim("(nothing to compact)"));
       } else {
-        ctx.attestor?.onAgentEvent({ type: "compaction", data: { summary: r.summary } });
         console.log(chalk.dim(`compacted ${r.before}→${r.after} tokens`));
       }
     },

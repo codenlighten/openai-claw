@@ -90,7 +90,7 @@ Given the above, the auditor can detect — without trusting the operator — ev
 
 | Attack | How the auditor detects it |
 |---|---|
-| A1 (edit transcript) | The leaf's recomputed `payloadHash` will not match the session content; `sessionAlignment` check fails. |
+| A1 (edit transcript) | The leaf's recomputed `payloadHash` will not match the session content; `sessionAlignment` check fails. Sessions signed before claw 0.11 lack what is needed to compare tool results and message order. |
 | A2 (edit sidecar) | The Merkle root will not match the leaves (`merkleRoot` check fails), or the signature will not match the header (`signature` check fails). |
 | A3 (fabricate sidecar) | The fabricated sidecar must either: be signed by a key the auditor recognises (then identity is on record), or be signed by an unknown key (then the auditor sees a stranger's claim, not the operator's). |
 | A4 (clock lie) | The session's signed timestamp is the operator's word, but the OTS anchor is independent. Once Bitcoin-confirmed, the anchor proves the digest existed *no later than* a specific block — operators cannot move a session forward in time, only backward. (Backward dating remains possible and is a known limitation; see §6.) |
@@ -153,6 +153,8 @@ AttestationHeader {
   suiteId:     "ml-dsa-65"
   publicKey:   base64    — full public key, embedded
   publicKeyId: short fingerprint — sha256(publicKey)[:16] base64url
+  transcriptHash: hex    — sha256 of the canonical JSON of the saved messages
+                           (claw 0.11 and later)
 }
 ```
 

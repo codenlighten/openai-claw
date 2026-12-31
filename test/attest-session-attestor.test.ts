@@ -40,10 +40,10 @@ describe("SessionAttestor", () => {
     const sa = new SessionAttestor(cfg(), { quietWhenNoIdentity: true });
     expect(sa.enabled).toBe(false);
     expect(sa.status).toBe("no-identity");
-    sa.recordUserPrompt("hi");
-    sa.onAgentEvent({ type: "text", data: "hello" });
+    sa.message({ role: "user", content: "hi" });
+    sa.message({ role: "assistant", content: "hello" });
     expect(sa.leafCount).toBe(0);
-    expect(await sa.writeSidecar("s1")).toBeNull();
+    expect(await sa.writeSidecar("s1", [])).toBeNull();
   });
 
   it("is a no-op when forced off via opts.disabled", async () => {
@@ -63,10 +63,10 @@ describe("SessionAttestor", () => {
     expect(sa.enabled).toBe(false);
     expect(sa.status).toBe("resumed");
     expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/resumed session/);
-    sa.recordUserPrompt("would-be-leaf");
-    sa.onAgentEvent({ type: "text", data: "ignored" });
+    sa.message({ role: "user", content: "would-be-leaf" });
+    sa.message({ role: "assistant", content: "ignored" });
     expect(sa.leafCount).toBe(0);
-    expect(await sa.writeSidecar("s2")).toBeNull();
+    expect(await sa.writeSidecar("s2", [])).toBeNull();
     expect(fs.readFileSync(existing, "utf8")).toBe('{"existing":true}');
     warn.mockRestore();
   });
@@ -75,16 +75,16 @@ describe("SessionAttestor", () => {
     await createIdentity(cfg());
     const sa = new SessionAttestor(cfg(), { quietWhenNoIdentity: true });
     expect(sa.enabled).toBe(true);
-    sa.recordUserPrompt("turn 1");
-    sa.onAgentEvent({ type: "text", data: "reply 1" });
-    const path1 = await sa.writeSidecar("multi");
+    sa.message({ role: "user", content: "turn 1" });
+    sa.message({ role: "assistant", content: "reply 1" });
+    const path1 = await sa.writeSidecar("multi", []);
     expect(path1).toBeTruthy();
     const first = JSON.parse(fs.readFileSync(path1!, "utf8"));
     expect(first.header.leafCount).toBe(2);
 
-    sa.recordUserPrompt("turn 2");
-    sa.onAgentEvent({ type: "text", data: "reply 2" });
-    const path2 = await sa.writeSidecar("multi");
+    sa.message({ role: "user", content: "turn 2" });
+    sa.message({ role: "assistant", content: "reply 2" });
+    const path2 = await sa.writeSidecar("multi", []);
     expect(path2).toBe(path1); // same file
     const second = JSON.parse(fs.readFileSync(path2!, "utf8"));
     expect(second.header.leafCount).toBe(4);
@@ -97,13 +97,13 @@ describe("SessionAttestor", () => {
   it("survives a finalize failure without crashing the caller", async () => {
     await createIdentity(cfg());
     const sa = new SessionAttestor(cfg(), { quietWhenNoIdentity: true });
-    sa.recordUserPrompt("hi");
+    sa.message({ role: "user", content: "hi" });
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation(() => {
       throw new Error("disk full");
     });
     try {
-      const r = await sa.writeSidecar("err");
+      const r = await sa.writeSidecar("err", []);
       expect(r).toBeNull();
       expect(warn.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/could not write attestation/);
     } finally {

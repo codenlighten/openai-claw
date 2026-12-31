@@ -135,7 +135,6 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }: AppP
       ? `${text}\n  attached: ${prepared.attachments.join(", ")}`
       : text;
     push({ kind: "user", id: nextId(), text: userLine });
-    sessionAttestor?.recordUserPrompt(prepared.content);
     agent.pushUser(prepared.content);
 
     setBusy(true);
@@ -245,7 +244,7 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }: AppP
         savedId = id;
       } catch {}
       if (savedId && sessionAttestor?.enabled) {
-        const sidecar = await sessionAttestor.writeSidecar(savedId);
+        const sidecar = await sessionAttestor.writeSidecar(savedId, agent.conversation);
         if (sidecar) {
           push({ kind: "system", id: nextId(), text: `[attest] ${sessionAttestor.leafCount} leaf(s) signed` });
         }

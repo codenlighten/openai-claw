@@ -29,6 +29,13 @@ export interface AttestationHeader {
     publicKey: string;
     /** short fingerprint */
     publicKeyId: string;
+    /**
+     * hex sha256 of canonical-JSON(messages), the `messages` array of the session
+     * file exactly as saved. Its presence also means that every user, assistant
+     * and tool message has its leaf, in the order of the file. Absent before
+     * claw 0.11.
+     */
+    transcriptHash?: string;
 }
 /**
  * Anchor data added by `claw attest anchor`. Optional — sidecars produced by
@@ -108,6 +115,12 @@ export interface VerifyReport {
          */
         mcpProvenance?: boolean;
     };
+    /**
+     * What `sessionAlignment` compared. "full": the whole saved
+     * conversation, tool output and order included. "partial": the session was signed before claw 0.11, so
+     * tool output and message order were NOT compared. Absent without a transcript.
+     */
+    transcriptCoverage?: "full" | "partial";
     /** Surfaced for downstream tools that want to display anchor status. */
     anchor?: {
         present: boolean;

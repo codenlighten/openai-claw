@@ -4,6 +4,7 @@ import { merkleRoot } from "./merkle.js";
 import type {
   Attestation,
   Leaf,
+  LeafKind,
   SessionMessage,
   VerifyOptions,
   VerifyReport,
@@ -20,10 +21,10 @@ const SUPPORTED_SUITES = new Set(["ml-dsa-65"]);
  *   3. Recomputed Merkle root from `attestation.leaves` matches `header.merkleRoot`.
  *   4. The signature verifies under the embedded public key over
  *      canonical-JSON(header).
- *   5. If `sessionMessages` is supplied, each user_prompt / assistant_text /
- *      tool_call payload found in the session must have a matching leaf
- *      payloadHash. Tool results are not currently aligned because claw
- *      truncates them before persisting — fix tracked upstream.
+ *   5. If `sessionMessages` is supplied, it must match the leaves. With
+ *      `header.transcriptHash` that means the whole conversation as saved. Older sidecars signed tool output untruncated, which
+ *      the session file does not hold, so for them prompts, replies and calls
+ *      are compared by content and count only.
  */
 export async function verifyAttestation(
   attestation: Attestation,
@@ -73,8 +74,22 @@ export async function verifyAttestation(
     reasons.push(`signature verification threw: ${e?.message ?? e}`);
   }
 
+  let transcriptCoverage: VerifyReport["transcriptCoverage"];
   if (opts.sessionMessages) {
-    const alignment = checkSessionAlignment(attestation.leaves, opts.sessionMessages);
+    const { transcriptHash } = attestation.header;
+    const full = transcriptHash !== undefined;
+    const alignment = full
+      ? checkTranscript(attestation.leaves, opts.sessionMessages)
+      : checkSessionAlignment(attestation.leaves, opts.sessionMessages);
+    // The leaves say which message is wrong; the hash also catches what they
+    // do not record, such as the system prompt or where a message was split.
+    if (full && alignment.ok && hashPayload(opts.sessionMessages) !== transcriptHash) {
+      alignment.ok = false;
+      alignment.reasons.push(
+        "the transcript is not exactly what was signed, though its prompts, replies, calls and results match (system prompt, reasoning data or message layout was changed)"
+      );
+    }
+    transcriptCoverage = full ? "full" : "partial";
     checks.sessionAlignment = alignment.ok;
     if (!alignment.ok) reasons.push(...alignment.reasons);
   }
@@ -126,6 +141,7 @@ export async function verifyAttestation(
     ok: reasons.length === 0,
     reasons,
     checks,
+    ...(transcriptCoverage ? { transcriptCoverage } : {}),
     anchor: anchorSummary,
     mcp: mcpSummary,
   };
@@ -133,6 +149,8 @@ export async function verifyAttestation(
 
 /** Leaf kinds that have a one-to-one counterpart in the session transcript. */
 const ALIGNED_KINDS = ["user_prompt", "assistant_text", "tool_call", "compaction"] as const;
+
+const TRANSCRIPT_KINDS = new Set<LeafKind>(["user_prompt", "assistant_text", "tool_call", "tool_result"]);
 
 type HashCounts = Map<string, Map<string, number>>;
 
@@ -145,16 +163,85 @@ function bump(counts: HashCounts, kind: string, hash: string): void {
   byHash.set(hash, (byHash.get(hash) ?? 0) + 1);
 }
 
+/** Tool arguments as they are hashed: parsed when they are JSON, else the raw text. */
+export function parseArguments(args: string | undefined): unknown {
+  if (!args) return {};
+  try {
+    return JSON.parse(args);
+  } catch {
+    return args;
+  }
+}
+
+/**
+ * Compare the transcript with the leaves one by one, in order. A compaction
+ * replaces the oldest messages with its summary and keeps the newest, so after
+ * one the transcript is the last summary followed by an unbroken end of what
+ * was signed, reaching back at least to that compaction.
+ */
+function checkTranscript(leaves: Leaf[], messages: SessionMessage[]): { ok: boolean; reasons: string[] } {
+  const fail = (reason: string) => ({ ok: false, reasons: [`${reason} (transcript may have been edited)`] });
+
+  const lastCompaction = leaves.filter((l) => l.kind === "compaction").pop();
+  const signed = leaves.filter((l) => TRANSCRIPT_KINDS.has(l.kind));
+
+  // Each entry lists the hashes that would match: whether a result was an error
+  // is signed but not stored in the transcript, so either is accepted.
+  const found: { at: number; kind: LeafKind; hashes: string[] }[] = [];
+  const inputs = new Map<string, unknown>();
+  let summaryDue = !!lastCompaction;
+  for (const [at, m] of messages.entries()) {
+    const add = (kind: LeafKind, ...payloads: unknown[]) => found.push({ at, kind, hashes: payloads.map(hashPayload) });
+    if (m.role === "system") {
+      // The system prompt has no leaf; header.transcriptHash covers it.
+      if (at > 0) return fail(`message ${at} is a second system message, which claw never writes`);
+    } else if (m.role === "user") {
+      if (summaryDue) {
+        summaryDue = false;
+        if (found.length > 0 || hashPayload({ content: m.content }) !== lastCompaction!.payloadHash) {
+          return fail(`message ${at} is not the signed summary of the compacted conversation`);
+        }
+      } else {
+        add("user_prompt", { content: m.content });
+      }
+    } else if (m.role === "assistant") {
+      if (m.content) add("assistant_text", { content: m.content });
+      for (const tc of m.tool_calls ?? []) {
+        const input = parseArguments(tc.function.arguments);
+        inputs.set(tc.id, input);
+        add("tool_call", { name: tc.function.name, input, callId: tc.id });
+      }
+    } else if (m.role === "tool") {
+      const payload = { name: m.name, input: inputs.get(m.tool_call_id!), content: m.content, callId: m.tool_call_id };
+      add("tool_result", { ...payload, isError: false }, { ...payload, isError: true });
+    } else {
+      return fail(`message ${at} has an unknown role`);
+    }
+  }
+  if (summaryDue) return fail("the signed summary of the compacted conversation is missing");
+
+  const afterCompaction = lastCompaction ? signed.filter((l) => l.seq > lastCompaction.seq).length : signed.length;
+  if (found.length < afterCompaction) {
+    return fail(`the transcript is missing ${afterCompaction - found.length} signed entr${afterCompaction - found.length === 1 ? "y" : "ies"}`);
+  }
+  if (found.length > signed.length) {
+    return fail(`the transcript has ${found.length - signed.length} more entr${found.length - signed.length === 1 ? "y" : "ies"} than were signed`);
+  }
+  const expected = signed.slice(signed.length - found.length);
+  const matches = (f: (typeof found)[number], l: Leaf) => f.kind === l.kind && f.hashes.includes(l.payloadHash);
+  const bad = found.findIndex((f, i) => !matches(f, expected[i]));
+  if (bad === -1) return { ok: true, reasons: [] };
+  const moved = expected.some((l) => matches(found[bad], l));
+  return fail(
+    `message ${found[bad].at} (${found[bad].kind}) ${moved ? "is not where it was signed" : "differs from what was signed"}`
+  );
+}
+
 type SessionToolCall = NonNullable<SessionMessage["tool_calls"]>[number];
 
 /** The leaf hash of a transcript tool call. */
 function callHash(tc: SessionToolCall, attested?: Set<string>): string {
-  let input: unknown;
-  try {
-    input = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-  } catch {
-    input = tc.function.arguments;
-  }
+  const input = parseArguments(tc.function.arguments);
   const hashOf = (i: unknown) => hashPayload({ name: tc.function.name, input: i, callId: tc.id });
   const hash = hashOf(input);
   if (attested?.has(hash)) return hash;
@@ -175,8 +262,9 @@ function withoutNulls(v: unknown): unknown {
 }
 
 /**
- * Compare the session transcript against the attested leaves as MULTISETS, in
- * both directions.
+ * For sidecars from before claw 0.11, which lack leaves to compare in full:
+ * compare the transcript against the attested leaves as MULTISETS, in both
+ * directions.
  *
  * Counting matters: three identical "continue" prompts must be matched by three
  * leaves, not by one leaf found three times. Direction matters more: checking
@@ -213,7 +301,6 @@ function checkSessionAlignment(
         push("tool_call", callHash(tc, attested.get("tool_call")));
       }
     }
-    // tool_result alignment intentionally skipped — see verify.ts header note.
   }
 
   const actual: HashCounts = new Map();

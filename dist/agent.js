@@ -40,8 +40,9 @@ export function sanitizeMessages(messages) {
     let injected = 0;
     let dropped = 0;
     let reordered = 0;
-    // Index every tool message by its tool_call_id (first occurrence wins),
-    // and remember each tool message's original index for reorder detection.
+    // Queue tool messages by tool_call_id, and remember each one's original index
+    // for reorder detection. Some providers use an id again in a later turn, so
+    // each call takes the earliest response nobody has taken.
     const toolByCallId = new Map();
     const originalToolIdx = new Map();
     const allToolMsgs = [];
@@ -51,13 +52,13 @@ export function sanitizeMessages(messages) {
         allToolMsgs.push(m);
         originalToolIdx.set(m, i);
         const id = m.tool_call_id;
-        if (id && !toolByCallId.has(id))
-            toolByCallId.set(id, m);
+        if (id)
+            toolByCallId.set(id, [...(toolByCallId.get(id) ?? []), m]);
     });
     // Rebuild: keep every non-tool message in order, and after each assistant
     // with tool_calls, append its tool responses in declaration order.
     const rebuilt = [];
-    const placedIds = new Set();
+    const placed = new Set();
     for (const m of messages) {
         if (m.role === "tool")
             continue; // tool messages re-emitted below
@@ -66,10 +67,10 @@ export function sanitizeMessages(messages) {
             for (const tc of m.tool_calls) {
                 if (!tc?.id)
                     continue;
-                const responder = toolByCallId.get(tc.id);
+                const responder = toolByCallId.get(tc.id)?.shift();
                 if (responder) {
                     rebuilt.push(responder);
-                    placedIds.add(tc.id);
+                    placed.add(responder);
                 }
                 else {
                     rebuilt.push({
@@ -83,12 +84,8 @@ export function sanitizeMessages(messages) {
             }
         }
     }
-    // dropped = tool messages whose id never matched any assistant tool_call.
-    for (const t of allToolMsgs) {
-        const id = t.tool_call_id;
-        if (!id || !placedIds.has(id))
-            dropped++;
-    }
+    // dropped = tool messages no assistant tool_call was waiting for.
+    dropped = allToolMsgs.filter((t) => !placed.has(t)).length;
     // reordered = tool messages that ended up at a different absolute index.
     rebuilt.forEach((m, i) => {
         if (m.role !== "tool")
@@ -102,16 +99,6 @@ export function sanitizeMessages(messages) {
         messages.push(...rebuilt);
     }
     return { injected, dropped, reordered };
-}
-function parseSentInput(args) {
-    if (!args)
-        return {};
-    try {
-        return JSON.parse(args);
-    }
-    catch {
-        return args;
-    }
 }
 /**
  * Walk a parsed tool-call input and replace `null` with `undefined` so tools
@@ -236,6 +223,8 @@ export class Agent {
         else
             this.messages.unshift({ role: "system", content: sys });
     }
+    /** Signs the session. Set it before the first message. */
+    recorder;
     get conversation() {
         return this.messages;
     }
@@ -256,7 +245,30 @@ export class Agent {
         };
     }
     pushUser(content) {
-        this.messages.push({ role: "user", content });
+        // Close a turn that broke off first, so its repair lands before this message.
+        this.repair();
+        this.append({ role: "user", content });
+    }
+    /** Every addition to the transcript goes through here, so none goes unsigned. */
+    append(m, meta) {
+        this.messages.push(m);
+        this.recorder?.message(m, meta);
+    }
+    /**
+     * Heal any orphaned tool_call_ids. Compaction, thrown hooks, or aborted
+     * dispatches can leave the conversation with an assistant tool_call that has
+     * no matching tool response, which OpenAI rejects with a 400 that persists
+     * across retries until repaired.
+     */
+    repair() {
+        const before = new Set(this.messages);
+        const r = sanitizeMessages(this.messages);
+        for (const m of this.messages)
+            if (!before.has(m))
+                this.recorder?.message(m, { isError: true });
+        if ((r.injected || r.dropped || r.reordered) && process.env.CLAW_DEBUG) {
+            console.error(`[claw] sanitized conversation: injected=${r.injected} dropped=${r.dropped} reordered=${r.reordered}`);
+        }
     }
     /** Use `role` for the next turn only, then revert to the standing role. */
     setNextRole(role) {
@@ -276,6 +288,7 @@ export class Agent {
         if (!compacted)
             return null;
         this.messages = compacted;
+        this.recorder?.compacted(compacted[1].content);
         this.lastPromptTokens = undefined;
         return { before, after: estimateTokens(this.messages), summary: this.messages[1].content };
     }
@@ -343,6 +356,7 @@ export class Agent {
                 if (compacted) {
                     const after = estimateTokens(compacted);
                     this.messages = compacted;
+                    this.recorder?.compacted(compacted[1].content);
                     this.lastPromptTokens = undefined;
                     handler({ type: "compaction", data: { beforeTokens: before, afterTokens: after, summary: compacted[1].content } });
                 }
@@ -358,14 +372,7 @@ export class Agent {
                 handler({ type: "error", data: "aborted" });
                 return;
             }
-            // Heal any orphaned tool_call_ids before sending. Compaction, thrown
-            // hooks, or aborted dispatches can leave the conversation with an
-            // assistant tool_call that has no matching tool response, which OpenAI
-            // rejects with a 400 that persists across retries until repaired.
-            const sanitize = sanitizeMessages(this.messages);
-            if ((sanitize.injected || sanitize.dropped || sanitize.reordered) && process.env.CLAW_DEBUG) {
-                console.error(`[claw] sanitized conversation: injected=${sanitize.injected} dropped=${sanitize.dropped} reordered=${sanitize.reordered}`);
-            }
+            this.repair();
             const role = this.nextModelRole ?? this.modelRole;
             this.nextModelRole = null;
             const turnModel = resolveModel(this.opts.config, role);
@@ -409,7 +416,7 @@ export class Agent {
                 });
             }
             // Append assistant turn (with any tool calls) to the conversation.
-            this.messages.push({
+            this.append({
                 role: "assistant",
                 content: completion.content,
                 tool_calls: completion.tool_calls.length > 0 ? completion.tool_calls : undefined,
@@ -441,28 +448,25 @@ export class Agent {
             for (let i = 0; i < completion.tool_calls.length; i++) {
                 const call = completion.tool_calls[i];
                 const outcome = settled[i];
-                const content = outcome.status === "fulfilled"
+                const { content, isError } = outcome.status === "fulfilled"
                     ? outcome.value
-                    : `Error in ${call.function.name}: ${outcome.reason?.message ?? String(outcome.reason)}`;
-                this.messages.push({
+                    : { content: `Error in ${call.function.name}: ${outcome.reason?.message ?? String(outcome.reason)}`, isError: true };
+                this.append({
                     role: "tool",
                     tool_call_id: call.id,
                     name: call.function.name,
                     content: truncateForModel(content, this.opts.config.maxToolResultChars),
-                });
+                }, { isError });
             }
         }
     }
     async executeTool(call, ctx, handler) {
-        // The arguments exactly as the transcript holds them. The attestor signs
-        // these, because that is all an auditor can recompute from session.json.
-        const sentInput = parseSentInput(call.function.arguments);
         const reject = (msg) => {
             handler({
                 type: "tool_result",
-                data: { name: call.function.name, content: msg, isError: true, callId: call.id, sentInput },
+                data: { name: call.function.name, content: msg, isError: true, callId: call.id },
             });
-            return msg;
+            return { content: msg, isError: true };
         };
         const tool = this.toolsByName.get(call.function.name);
         if (!tool)
@@ -488,7 +492,7 @@ export class Agent {
         normalizeNulls(parsedInput);
         handler({
             type: "tool_call",
-            data: { name: tool.name, input: parsedInput, preview: tool.preview?.(parsedInput), callId: call.id, sentInput },
+            data: { name: tool.name, input: parsedInput, preview: tool.preview?.(parsedInput), callId: call.id },
         });
         // PreToolUse hook — exit code 2 vetoes the call entirely. A throwing
         // hook must NOT crash the dispatch loop; treat it as "not blocked".
@@ -502,7 +506,7 @@ export class Agent {
                 if (blocked) {
                     const msg = `Blocked by PreToolUse hook: ${blocked.stderr.trim() || "(no message)"}`;
                     handler({ type: "tool_result", data: { name: tool.name, content: msg, isError: true, callId: call.id } });
-                    return msg;
+                    return { content: msg, isError: true };
                 }
             }
             catch (e) {
@@ -531,7 +535,7 @@ export class Agent {
             if (!decision.allow) {
                 const msg = `Permission denied for ${tool.name}: ${decision.reason ?? "(no reason)"}`;
                 handler({ type: "tool_result", data: { name: tool.name, content: msg, isError: true, callId: call.id } });
-                return msg;
+                return { content: msg, isError: true };
             }
         }
         let resultContent = "";
@@ -574,7 +578,7 @@ export class Agent {
                 });
             }
         }
-        return resultContent;
+        return { content: resultContent, isError: resultIsError };
     }
 }
 //# sourceMappingURL=agent.js.map

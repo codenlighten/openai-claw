@@ -54,9 +54,11 @@ export class SessionAttestor {
     get leafCount() {
         return this.attestor?.leafCount ?? 0;
     }
-    /** Pass the message as sent, attachments included: that is what gets saved. */
-    recordUserPrompt(content) {
-        this.attestor?.record("user_prompt", { content });
+    message(m, meta) {
+        this.attestor?.message(m, meta);
+    }
+    compacted(summary) {
+        this.attestor?.compacted(summary);
     }
     /** The conversation was emptied: sign what follows as a new session. */
     restart() {
@@ -129,11 +131,11 @@ export class SessionAttestor {
      * file path on success, or null when no sidecar was written (because the
      * attestor isn't active or finalization failed).
      */
-    async writeSidecar(sessionId) {
+    async writeSidecar(sessionId, messages) {
         if (!this.attestor)
             return null;
         try {
-            const attestation = await this.attestor.finalize(sessionId);
+            const attestation = await this.attestor.finalize(sessionId, messages);
             const sidecar = path.join(this.config.projectDir, "sessions", `${sessionId}.attest.json`);
             fs.writeFileSync(sidecar, JSON.stringify(attestation, null, 2));
             return sidecar;
