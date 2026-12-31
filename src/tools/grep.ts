@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { type Tool, ok, err } from "./types.js";
+import { skipSecretsArgs } from "../secrets.js";
 
 const MAX_OUTPUT = 200_000;
 
@@ -20,7 +21,7 @@ export const grepTool: Tool<{
 }> = {
   name: "Grep",
   description:
-    "Search file contents using ripgrep-style regex. Supports glob filters, content/files-with-matches/count output, line numbers, context lines, and multiline mode. Prefer this over `grep` via Bash.",
+    "Search file contents using ripgrep-style regex. Supports glob filters, content/files-with-matches/count output, line numbers, context lines, and multiline mode. Prefer this over `grep` via Bash. Files that usually hold secrets (.env, keys, credentials) are skipped; to see one, Read it, which asks the user.",
   needsPermission: false,
   mutates: false,
   paths: (input) => [{ path: input.path ?? ".", tree: true }],
@@ -64,6 +65,9 @@ export const grepTool: Tool<{
     if (input.glob) args.push("--glob", input.glob);
     if (input.type) args.push("--type", input.type);
     if (input.multiline) args.push("-U", "--multiline-dotall");
+    // Last, so that they win over the model's own globs. A path that names such
+    // a file directly has been approved, and ripgrep searches it regardless.
+    args.push(...skipSecretsArgs());
     // Cap matches at ripgrep level when possible — saves memory on huge result sets.
     if (input.head_limit && mode === "content") {
       args.push("--max-count", String(input.head_limit));

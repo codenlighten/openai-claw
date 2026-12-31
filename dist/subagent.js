@@ -5,6 +5,7 @@ import { Agent } from "./agent.js";
 import { getSubagentTools, getAllTools } from "./tools/index.js";
 import { createSubagentTodoTool } from "./tools/todo.js";
 import { findSubagent } from "./subagents/index.js";
+import { isSecretFile } from "./secrets.js";
 /**
  * Spawn a subagent. Subagents have their own conversation but share the parent's
  * config + permission manager. Their result is a single text string returned to
@@ -111,18 +112,8 @@ export async function runSubagent(config, permissionCheck, req, onStatus, abortS
 }
 // File patterns that should never round-trip through the parent agent's
 // conversation (and from there, potentially into model providers/logs).
-const SENSITIVE_PATTERNS = [
-    /(^|\/)\.env(\..+)?$/,
-    /\.pem$/,
-    /\.key$/,
-    /\.p12$/,
-    /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\..+)?$/,
-    /(^|\/)credentials\.json$/,
-    /(^|\/)secrets\.json$/,
-    /\.sqlite$/,
-];
 function isSensitivePath(p) {
-    return SENSITIVE_PATTERNS.some((rx) => rx.test(p));
+    return isSecretFile(p) || p.endsWith(".sqlite");
 }
 export function redactSensitiveHunks(diff) {
     if (!diff)

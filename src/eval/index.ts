@@ -1,3 +1,4 @@
+import { projectInstructions } from "../project-items.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -296,6 +297,8 @@ async function runOne(c: EvalCase): Promise<EvalResult> {
       ...(c.compactThreshold !== undefined ? { compactThreshold: c.compactThreshold } : {}),
       ...(c.maxTokens !== undefined ? { maxTokens: c.maxTokens } : {}),
     });
+    // The case wrote this file itself, so there is nobody to ask about it.
+    config.projectInstructions = projectInstructions(sandbox)?.text;
     const tools = getAllTools(config);
     // Scripted prompter: evals never have a human, and a case that exercises a
     // denial needs the answer to be deterministic rather than a hung stdin read.

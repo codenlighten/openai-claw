@@ -27,7 +27,9 @@ export function buildSystemPrompt(opts) {
     // after plan mode is switched off.
     const planExtra = config.permissionMode === "plan" ? [planModeExtra()] : [];
     const memoryContext = loadMemoryContext(config);
-    const claudeMd = loadProjectInstructions(config.workdir);
+    // Set by the trust gate, never read from disk here: a cloned repository could
+    // otherwise instruct the model before anyone looked.
+    const claudeMd = config.projectInstructions ?? "";
     const base = `You are openai-claw, a CLI assistant for software engineering tasks. You are modeled after Anthropic's Claude Code but powered by OpenAI's API.
 
 # Identity
@@ -116,25 +118,6 @@ function formatToolList(tools) {
         }
     }
     return lines.join("\n");
-}
-function loadProjectInstructions(workdir) {
-    // First match wins. CLAW.md at the project root was missing from this list,
-    // so a repo whose instructions live there (this one included) silently ran
-    // with no project instructions at all.
-    const candidates = [
-        path.join(workdir, "CLAUDE.md"),
-        path.join(workdir, "CLAW.md"),
-        path.join(workdir, ".claw", "CLAW.md"),
-    ];
-    for (const p of candidates) {
-        if (fs.existsSync(p)) {
-            try {
-                return fs.readFileSync(p, "utf8").slice(0, 20_000);
-            }
-            catch { }
-        }
-    }
-    return "";
 }
 function loadMemoryContext(config) {
     const entries = listMemories(config);

@@ -38,6 +38,8 @@ export interface ClawConfig {
    * point that never resolves trust must not load them.
    */
   trustProjectDefinitions?: boolean;
+  /** Text of the project's CLAUDE.md or CLAW.md, once the user approved it. */
+  projectInstructions?: string;
   /** id → hash of the project items trust was granted for: see trust.ts. */
   approvedProjectItems?: Record<string, string>;
   /**

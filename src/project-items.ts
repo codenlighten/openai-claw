@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectOverrides } from "./config.js";
+import { isInside, realPath } from "./access.js";
 
 /**
  * One thing a project can make claw do or tell the model. Trust is remembered
@@ -99,6 +100,31 @@ export function listProjectItems(workdir: string, settings: any, overrides?: Pro
     items.push({ id: "incomplete", hash: unverifiable(), label: "use files in .claw that claw could not list in full" });
   }
   return items;
+}
+
+/** First match wins. */
+export const INSTRUCTION_FILES = ["CLAUDE.md", "CLAW.md", path.join(".claw", "CLAW.md")];
+const MAX_INSTRUCTION_CHARS = 20_000;
+
+/** The project's instruction file: its trust item, and the text the model gets. */
+export function projectInstructions(workdir: string): { item: ProjectItem; text: string } | null {
+  const file = INSTRUCTION_FILES.map((n) => path.join(workdir, n)).find((f) => fs.existsSync(f));
+  if (!file) return null;
+  const read = readProjectFile(file);
+  const text = read?.content.toString("utf8") ?? "";
+  if (read && !text.trim()) return null;
+  const id = projectFileId(workdir, file);
+  const target = realPath(file);
+  const link = isInside(realPath(workdir), target) ? "" : `, a link to ${target}`;
+  const lines = text.trimEnd().split("\n").length;
+  return {
+    item: {
+      id: `instructions ${id.slice("file ".length)}`,
+      hash: read?.hash ?? unverifiable(),
+      label: `give the model the instructions in ${id.slice("file ".length)} (${read ? `${lines} line${lines === 1 ? "" : "s"}` : "unreadable"}${link})`,
+    },
+    text: text.slice(0, MAX_INSTRUCTION_CHARS),
+  };
 }
 
 function entries(dir: string): string[] {

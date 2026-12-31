@@ -1,3 +1,5 @@
+import { approveInstructions } from "../trust.js";
+import { INSTRUCTION_FILES } from "../project-items.js";
 import chalk from "chalk";
 import fs from "node:fs";
 import path from "node:path";
@@ -234,14 +236,22 @@ export const builtinCommands = [
         name: "init",
         description: "Create a CLAUDE.md / CLAW.md project instruction file",
         run(_args, ctx) {
-            const file = path.join(ctx.config.workdir, "CLAW.md");
-            if (fs.existsSync(file)) {
-                console.log(chalk.dim(`${file} already exists`));
+            // Only the first of these is ever used, so a second one would do nothing.
+            const existing = INSTRUCTION_FILES.map((n) => path.join(ctx.config.workdir, n)).find((f) => fs.existsSync(f));
+            if (existing) {
+                console.log(chalk.dim(`${existing} already exists`));
                 return;
             }
-            fs.writeFileSync(file, `# Project instructions for openai-claw\n\n_(Describe the project, conventions, and anything the assistant should know about working here.)_\n`);
+            const file = path.join(ctx.config.workdir, "CLAW.md");
+            const text = `# Project instructions for openai-claw\n\n_(Describe the project, conventions, and anything the assistant should know about working here.)_\n`;
+            // "wx": never write through a link that is already there.
+            fs.writeFileSync(file, text, { flag: "wx" });
+            if (!approveInstructions(ctx.config, text)) {
+                console.log(chalk.dim(`created ${file}; claw asks about it at the next start`));
+                return;
+            }
             ctx.agent.refreshSystemPrompt();
-            console.log(chalk.dim(`created ${file} (loaded into the system prompt)`));
+            console.log(chalk.dim(`created ${file} (loaded now; after you edit it, claw asks once at the next start)`));
         },
     },
     {

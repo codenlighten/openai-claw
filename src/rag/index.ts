@@ -1,3 +1,4 @@
+import { isSecretFile } from "../secrets.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -135,7 +136,7 @@ function* walkFiles(dir: string, root: string): Generator<string> {
     }
     if (!e.isFile()) continue;
     const ext = path.extname(e.name).toLowerCase();
-    if (!EXT_ALLOW.has(ext)) continue;
+    if (!EXT_ALLOW.has(ext) || isSecretFile(full)) continue;
     yield full;
   }
 }

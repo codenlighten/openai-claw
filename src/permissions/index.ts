@@ -67,13 +67,13 @@ export class PermissionManager {
         const rule = this.config.deniedTools.find((d) => ruleTouches(d, a, this.config.workdir));
         if (rule) return { allow: false, reason: `denied by config (${rule})` };
       }
-      const outside = meta.access.filter((a) => a.outside);
-      for (const a of outside) {
-        const decision = await this.checkOutside(toolName, input, a);
+      const asking = meta.access.filter((a) => a.outside || a.secret);
+      for (const a of asking) {
+        const decision = await this.checkPath(toolName, input, a);
         if (!decision.allow) return decision;
       }
       // Reading inside the project is free. Writes there follow the usual rules.
-      if (outside.length > 0 || meta.mutates === false) return { allow: true };
+      if (asking.length > 0 || meta.mutates === false) return { allow: true };
     }
 
     const { key, segmentKeys, opaque } = describeKeys(toolName, input);
@@ -113,10 +113,11 @@ export class PermissionManager {
   }
 
   /**
-   * A path outside the project needs a rule or an answer of its own. A bare
-   * "Read" or "Write" rule, acceptEdits and plan mode only speak for the project.
+   * A path outside the project, or a file with secrets, needs a rule or an
+   * answer of its own. A bare "Read" or "Write" rule, acceptEdits and plan mode
+   * only speak for the ordinary files of the project.
    */
-  private async checkOutside(tool: string, input: unknown, a: PathAccess): Promise<PermissionDecision> {
+  private async checkPath(tool: string, input: unknown, a: PathAccess): Promise<PermissionDecision> {
     const isAllowed = () => this.allowRules().some((r) => ruleCovers(r, a));
     if (isAllowed()) return { allow: true };
     if (a.write && this.config.permissionMode === "plan") {
@@ -125,7 +126,7 @@ export class PermissionManager {
     const key = accessKey(a);
     const note = a.write
       ? `Writes ${a.path}, which is outside the project or can run commands later.`
-      : `Reads ${a.path}, which is outside the project.`;
+      : `Reads ${a.path}, which ${[a.secret && "usually holds secrets", a.outside && "is outside the project"].filter(Boolean).join(" and ")}. The model provider will receive its content.`;
     const decision = await this.ask({ tool, key, input, note }, isAllowed);
     return decision.allow ? decision : { allow: false, reason: `the user did not allow ${key}` };
   }

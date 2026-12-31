@@ -6,6 +6,7 @@ import { Agent } from "../src/agent.js";
 import { PermissionManager, type PermissionAnswer } from "../src/permissions/index.js";
 import { getAllTools } from "../src/tools/index.js";
 import { isUnsupportedPathRule, realPath, resolveAccess, ruleCovers, ruleTouches } from "../src/access.js";
+import { isSecretFile } from "../src/secrets.js";
 import type { ClawConfig } from "../src/config.js";
 
 let root: string, work: string, out: string;
@@ -109,6 +110,61 @@ describe("reading outside the project", () => {
   it.each(["@(..)/out/*", "[.][.]/out/*", "l*/*", "**/secret*"])("glob %s does not list outside files", async (pattern) => {
     const r = await run([["Glob", { pattern }]]);
     expect(r.results[0]).not.toContain("secret.txt");
+  });
+});
+
+describe("secret files inside the project", () => {
+  beforeEach(() => {
+    fs.writeFileSync(path.join(work, ".env"), "K=TOPSECRET");
+    fs.writeFileSync(path.join(work, ".env.example"), "K=TOPSECRET");
+    fs.writeFileSync(path.join(work, "Server.KEY"), "TOPSECRET");
+    fs.writeFileSync(path.join(work, "secrets.json"), '{"k":"TOPSECRET"}');
+    fs.symlinkSync(".env", path.join(work, "settings.txt"));
+  });
+
+  it("ask before a read, by any name, and even with a folder rule", async () => {
+    for (const [tool, input, real] of [
+      ["Read", { file_path: ".env" }, ".env"],
+      ["Read", { file_path: "settings.txt" }, ".env"],
+      ["Read", { file_path: "Server.KEY" }, "Server.KEY"],
+      ["Grep", { pattern: "TOP", path: ".env", output_mode: "content" }, ".env"],
+    ] as const) {
+      for (const extra of [{}, { permissionMode: "plan" as const }, { allowedTools: ["Read", `Read(${work}/**)`, "Read(/**)", "Read(**)"] }]) {
+        const r = await run([[tool, input]], cfg(extra));
+        expect(r.asked, `${tool} ${JSON.stringify(input)}`).toEqual([`Read(${path.join(work, real)})`]);
+        expect(r.results[0]).not.toContain("TOPSECRET");
+      }
+      const allowed = await run([[tool, input]], cfg({ allowedTools: [`Read(${path.join(work, real)})`] }));
+      expect(allowed.asked).toEqual([]);
+      expect(allowed.results[0]).toContain("TOPSECRET");
+    }
+    expect((await run([["Read", { file_path: ".env.example" }]])).asked).toEqual([]);
+  });
+
+  it.each([
+    {},
+    { glob: ".env" },
+    { glob: "*.{json,KEY}" },
+    { type: "json" },
+    { glob: "**/secrets*", "-i": true },
+  ])("stay out of a project search with %j", async (extra) => {
+    const r = await run([["Grep", { pattern: "TOPSECRET", output_mode: "content", ...extra }]]);
+    expect(r.asked).toEqual([]);
+    expect(r.results[0]).toBe("(no matches)");
+  });
+
+  it("leave the shared templates searchable, and skip every other .env file", async () => {
+    const names = ["example", "EXAMPLE", "sample", "template", "dist", "defaults", "e", "exampl", "examples", "local", "production", "d", "de", "dis", "example.local"];
+    for (const n of names) fs.writeFileSync(path.join(work, `.env.${n}`), "K=TOPSECRET");
+    const r = await run([["Grep", { pattern: "TOPSECRET", output_mode: "files_with_matches", glob: ".env*" }]]);
+    const found = r.results[0].split("\n").map((l) => path.basename(l)).filter((l) => l.startsWith(".env")).sort();
+    expect(found).toEqual(fs.readdirSync(work).filter((n) => n.startsWith(".env") && !isSecretFile(n)).sort());
+    expect(found).toContain(".env.example");
+  });
+
+  it("are recognised by name", () => {
+    for (const f of [".env", ".env.production", "a/ID_RSA", "id_ed25519.bak", ".npmrc", "x.pem", ".aws/credentials"]) expect(isSecretFile(f), f).toBe(true);
+    for (const f of [".env.example", "id_rsa.pub", "environment.ts", "keys.ts", "monkey.txt", "credentials.ts"]) expect(isSecretFile(f), f).toBe(false);
   });
 });
 

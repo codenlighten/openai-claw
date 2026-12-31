@@ -33,7 +33,7 @@ export const globTool = {
         ];
         const shown = entries.filter((p) => {
             const real = realPath(p);
-            const found = { path: real, tree: false, write: false, outside: false };
+            const found = { path: real, tree: false, write: false, outside: false, secret: false };
             if (ctx.config.deniedTools?.some((d) => ruleTouches(d, found, ctx.config.workdir)))
                 return false;
             return roots.some((r) => isInside(r, real));

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ClawConfig } from "./config.js";
+import { isSecretFile } from "./secrets.js";
 
 /** A place a file tool wants to touch, as the model named it. */
 export interface PathTarget {
@@ -18,6 +19,8 @@ export interface PathAccess {
   write: boolean;
   /** Needs its own approval: outside the project, or a file that can run code. */
   outside: boolean;
+  /** Reads a file that usually holds credentials. Asks wherever it is. */
+  secret: boolean;
 }
 
 /**
@@ -61,8 +64,19 @@ export function resolveAccess(config: ClawConfig, targets: PathTarget[]): PathAc
     const outside = write
       ? !isInside(project, real) || runsLater(project, real) || runsLater(path.resolve(config.workdir), named)
       : !readable.some((r) => isInside(r, real));
-    return { path: real, tree: t.tree === true, write, outside };
+    // A search aimed at a single file reads that file and nothing below it.
+    const tree = t.tree === true && !isFile(real);
+    const secret = !write && !tree && (isSecretFile(real) || isSecretFile(named));
+    return { path: real, tree, write, outside, secret };
   });
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** Git hooks and claw's own project settings run commands the next time either is used. */
@@ -96,6 +110,8 @@ function parseRule(rule: string, write: boolean, base?: string): { path: string;
 export function ruleCovers(rule: string, a: PathAccess): boolean {
   const r = parseRule(rule, a.write);
   if (!r) return false;
+  // Allowing a folder, or every folder, is not a decision about the keys in it.
+  if (a.secret && r.tree) return false;
   return r.tree ? isInside(r.path, a.path) : !a.tree && r.path === a.path;
 }
 
