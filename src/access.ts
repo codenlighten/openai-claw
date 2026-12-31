@@ -62,7 +62,7 @@ export function resolveAccess(config: ClawConfig, targets: PathTarget[]): PathAc
     const real = realPath(named);
     const write = t.write === true;
     const outside = write
-      ? !isInside(project, real) || runsLater(project, real) || runsLater(path.resolve(config.workdir), named)
+      ? !isInside(project, real) || runsLater(project, real) || runsLater(path.resolve(config.workdir), named) || isTrustedCode(config, project, real)
       : !readable.some((r) => isInside(r, real));
     // A search aimed at a single file reads that file and nothing below it.
     const tree = t.tree === true && !isFile(real);
@@ -77,6 +77,21 @@ function isFile(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A file the project was trusted with: a script its hooks run, say. */
+function isTrustedCode(config: ClawConfig, project: string, p: string): boolean {
+  return Object.keys(config.approvedProjectItems ?? {}).some((id) => {
+    if (id.startsWith("file .claw/")) return false; // covered already
+    const file = id.startsWith("file ") ? id.slice("file ".length) : id.startsWith("script ") ? packageFile(id) : null;
+    return file !== null && realPath(path.join(project, file)) === p;
+  });
+}
+
+/** Where the script of an item like `script web: lint` is written. */
+function packageFile(id: string): string {
+  const at = id.lastIndexOf(": ");
+  return path.join(at < 0 ? "" : id.slice("script ".length, at), "package.json");
 }
 
 /** Git hooks and claw's own project settings run commands the next time either is used. */
