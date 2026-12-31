@@ -105,7 +105,7 @@ export async function startRepl({ agent, config, permissions, sessionAttestor })
                 // A slash command that throws must not take the session down with it —
                 // `/remember project :: d :: b` (name omitted) was enough to do that.
                 try {
-                    await cmd.run(args, { agent, config, permissions, exit, sessionRef, reviewRef });
+                    await cmd.run(args, { agent, config, permissions, exit, sessionRef, reviewRef, attestor: sessionAttestor });
                 }
                 catch (e) {
                     console.log(chalk.red(`/${head} failed: ${e?.message ?? e}`));
@@ -137,7 +137,7 @@ export async function startRepl({ agent, config, permissions, sessionAttestor })
         if (prepared.attachments.length) {
             console.log(chalk.dim(`  attached: ${prepared.attachments.join(", ")}`));
         }
-        sessionAttestor?.recordUserPrompt(input);
+        sessionAttestor?.recordUserPrompt(prepared.content);
         agent.pushUser(prepared.content);
         aborter = new AbortController();
         const baseHandler = makeEventHandler(hooks);

@@ -118,7 +118,7 @@ export async function verifyAttestation(attestation, opts = {}) {
     };
 }
 /** Leaf kinds that have a one-to-one counterpart in the session transcript. */
-const ALIGNED_KINDS = ["user_prompt", "assistant_text", "tool_call"];
+const ALIGNED_KINDS = ["user_prompt", "assistant_text", "tool_call", "compaction"];
 function bump(counts, kind, hash) {
     let byHash = counts.get(kind);
     if (!byHash) {
@@ -126,6 +126,33 @@ function bump(counts, kind, hash) {
         counts.set(kind, byHash);
     }
     byHash.set(hash, (byHash.get(hash) ?? 0) + 1);
+}
+/** The leaf hash of a transcript tool call. */
+function callHash(tc, attested) {
+    let input;
+    try {
+        input = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+    }
+    catch {
+        input = tc.function.arguments;
+    }
+    const hashOf = (i) => hashPayload({ name: tc.function.name, input: i, callId: tc.id });
+    const hash = hashOf(input);
+    if (attested?.has(hash))
+        return hash;
+    // claw up to 0.7.3 signed arguments after dropping the nulls that mean "not
+    // given", so the same call may be attested in that form.
+    const older = hashOf(withoutNulls(input));
+    return attested?.has(older) ? older : hash;
+}
+function withoutNulls(v) {
+    if (Array.isArray(v))
+        return v.map(withoutNulls);
+    if (v === null || typeof v !== "object")
+        return v;
+    return Object.fromEntries(Object.entries(v)
+        .filter(([, x]) => x !== null)
+        .map(([k, x]) => [k, withoutNulls(x)]));
 }
 /**
  * Compare the session transcript against the attested leaves as MULTISETS, in
@@ -135,31 +162,31 @@ function bump(counts, kind, hash) {
  * leaves, not by one leaf found three times. Direction matters more: checking
  * only session -> attestation means a message DELETED from the transcript still
  * reports as aligned, which is precisely the tampering an audit trail exists to
- * catch. Extra leaves are expected after a compaction (the transcript is
- * rewritten by design), so that direction is reported only for uncompacted
- * sessions.
+ * catch. Message ORDER is not compared.
  */
 function checkSessionAlignment(leaves, messages) {
     const reasons = [];
     const expected = new Map();
     const push = (k, h) => bump(expected, k, h);
+    const attested = new Map();
+    for (const l of leaves) {
+        if (!attested.has(l.kind))
+            attested.set(l.kind, new Set());
+        attested.get(l.kind).add(l.payloadHash);
+    }
     for (const m of messages) {
-        if (m.role === "user" && typeof m.content === "string") {
-            push("user_prompt", hashPayload({ content: m.content }));
+        if (m.role === "user" && m.content !== null && m.content !== undefined) {
+            const hash = hashPayload({ content: m.content });
+            // Compaction replaces old turns with a summary, sent as a user message
+            // and signed in the compaction leaf.
+            push(attested.get("compaction")?.has(hash) ? "compaction" : "user_prompt", hash);
         }
         if (m.role === "assistant") {
             if (m.content && typeof m.content === "string") {
                 push("assistant_text", hashPayload({ content: m.content }));
             }
             for (const tc of m.tool_calls ?? []) {
-                let parsedInput = undefined;
-                try {
-                    parsedInput = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-                }
-                catch {
-                    parsedInput = tc.function.arguments;
-                }
-                push("tool_call", hashPayload({ name: tc.function.name, input: parsedInput, callId: tc.id }));
+                push("tool_call", callHash(tc, attested.get("tool_call")));
             }
         }
         // tool_result alignment intentionally skipped — see verify.ts header note.
@@ -180,19 +207,21 @@ function checkSessionAlignment(leaves, messages) {
             }
         }
     }
-    // A compacted session deliberately drops messages the attestation still
-    // covers, so unmatched leaves there are expected rather than suspicious.
-    const compacted = leaves.some((l) => l.kind === "compaction");
-    if (!compacted) {
-        for (const kind of ALIGNED_KINDS) {
-            const want = expected.get(kind) ?? new Map();
-            const have = actual.get(kind) ?? new Map();
-            for (const [hash, n] of have) {
-                const wanted = want.get(hash) ?? 0;
-                if (n > wanted) {
-                    reasons.push(`attestation records ${n - wanted} ${kind} payload(s) missing from the session transcript: ${hash.slice(0, 12)}… (transcript may have been edited)`);
-                }
-            }
+    // Compaction drops old messages by design, so leaves from before the last one
+    // may be missing here, but only if its signed summary stands in for them.
+    // Matching the newest leaves first leaves the oldest ones over.
+    const lastCompaction = leaves.filter((l) => l.kind === "compaction").pop();
+    const summarized = !!lastCompaction && !!expected.get("compaction")?.has(lastCompaction.payloadHash);
+    const unmatched = new Map([...expected].map(([kind, counts]) => [kind, new Map(counts)]));
+    for (const l of [...leaves].reverse()) {
+        if (l.kind === "compaction" || !ALIGNED_KINDS.includes(l.kind))
+            continue;
+        const left = unmatched.get(l.kind)?.get(l.payloadHash) ?? 0;
+        if (left > 0) {
+            unmatched.get(l.kind).set(l.payloadHash, left - 1);
+        }
+        else if (!summarized || l.seq > lastCompaction.seq) {
+            reasons.push(`attestation records a ${l.kind} payload missing from the session transcript: ${l.payloadHash.slice(0, 12)}… (transcript may have been edited)`);
         }
     }
     return { ok: reasons.length === 0, reasons };
@@ -213,6 +242,7 @@ function checkMcpProvenance(leaves, messages) {
     // Identify mcp__-prefixed tool calls via the session content, and
     // compute their tool_call leaf payload hashes (same algorithm as
     // checkSessionAlignment) so we can locate them in the leaf sequence.
+    const callLeaves = new Set(leaves.filter((l) => l.kind === "tool_call").map((l) => l.payloadHash));
     const mcpToolCallHashes = new Set();
     const mcpServers = new Set();
     for (const m of messages) {
@@ -226,14 +256,7 @@ function checkMcpProvenance(leaves, messages) {
             const server = name.split("__")[1];
             if (server)
                 mcpServers.add(server);
-            let parsedInput = undefined;
-            try {
-                parsedInput = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
-            }
-            catch {
-                parsedInput = tc.function.arguments;
-            }
-            mcpToolCallHashes.add(hashPayload({ name, input: parsedInput, callId: tc.id }));
+            mcpToolCallHashes.add(callHash(tc, callLeaves));
         }
     }
     if (mcpServers.size === 0) {

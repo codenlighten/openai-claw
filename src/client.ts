@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { ClawConfig, ModelRole } from "./config.js";
 import type { Tool } from "./tools/types.js";
+import { fromResponse, isReasoningModel, readResponseStream, toResponsesInput, type ReplayItems } from "./responses.js";
 
 export function resolveModel(config: ClawConfig, role: ModelRole = "default"): string {
   // `model` is what --model, OPENAI_CLAW_MODEL and /model set, so it is the
@@ -66,13 +67,28 @@ function makeNullable(schema: any): any {
 }
 
 /**
- * GPT-6 Luna and Sol accept function tools on Chat Completions only with
- * reasoning off (developers.openai.com/api/docs/models/gpt-6-luna). Reasoning
- * together with tools needs the Responses API. Compatible servers with other
- * model names never see the parameter.
+ * These accept function tools on Chat Completions only with reasoning off
+ * (developers.openai.com/api/docs/models/gpt-6-luna; seen live). Compatible
+ * servers with other model names never see the parameter.
  */
 export function needsReasoningOff(model: string): boolean {
-  return /^gpt-6-(luna|sol)(-|$)/.test(model);
+  return /^gpt-(5\.6-(luna|sol|terra)|6-(luna|sol)|6\.1-terra)(-|$)/.test(model);
+}
+
+/**
+ * Which API to speak. OpenAI's own endpoint gets the Responses API, where its
+ * current models can reason and use tools together. Everything else (Azure,
+ * vLLM, OpenRouter, …) gets Chat Completions, which they all implement.
+ */
+export function usesResponsesApi(config: Pick<ClawConfig, "api" | "baseURL">): boolean {
+  if (config.api === "responses") return true;
+  if (config.api === "chat") return false;
+  if (!config.baseURL) return true;
+  try {
+    return new URL(config.baseURL).hostname === "api.openai.com";
+  } catch {
+    return false;
+  }
 }
 
 export class FriendlyApiError extends Error {
@@ -115,6 +131,10 @@ function classifyError(e: any): FriendlyApiError {
   if (status && status >= 500) {
     return new FriendlyApiError(`OpenAI server error (${status}). ${msg}`, true);
   }
+  // Failures reported inside a response carry a code and no HTTP status.
+  if (code === "server_error" || code === "rate_limit_exceeded") {
+    return new FriendlyApiError(`OpenAI error (${code}). ${msg}`, true);
+  }
   if (code === "ECONNRESET" || code === "ENOTFOUND" || code === "ETIMEDOUT" || code === "EAI_AGAIN") {
     return new FriendlyApiError(`Network error (${code}). Check your connection.`, true);
   }
@@ -156,6 +176,8 @@ export interface ChatMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
+  /** Assistant turns from the Responses API only. Never sent to Chat Completions. */
+  replay?: ReplayItems;
 }
 
 export interface ToolCall {
@@ -177,6 +199,7 @@ export interface CompletionResult {
     total_tokens: number;
     cached_tokens: number;
   };
+  replay?: ReplayItems;
 }
 
 export class OpenAIClient {
@@ -213,9 +236,11 @@ export class OpenAIClient {
     }));
 
     const model = opts.model ?? resolveModel(this.config, opts.modelRole);
+    if (usesResponsesApi(this.config)) return this.completeResponses(model, messages, toolDefs, opts);
+
     const body: any = {
       model,
-      messages: messages as any,
+      messages: messages.map(({ replay: _replay, ...m }) => m),
       tools: toolDefs.length > 0 ? toolDefs : undefined,
       tool_choice: toolDefs.length > 0 ? "auto" : undefined,
     };
@@ -258,6 +283,57 @@ export class OpenAIClient {
           }
         : undefined,
     };
+  }
+
+  private async completeResponses(
+    model: string,
+    messages: ChatMessage[],
+    toolDefs: { function: { name: string; description: string; parameters: any; strict?: boolean } }[],
+    opts: { abortSignal?: AbortSignal; stream?: boolean; onDelta?: (text: string) => void }
+  ): Promise<CompletionResult> {
+    const body: OpenAI.Responses.ResponseCreateParams = {
+      model,
+      input: toResponsesInput(messages, model),
+      // Keep transcripts out of OpenAI's stored responses. Reasoning then comes
+      // back encrypted and we carry it ourselves.
+      store: false,
+    };
+    if (toolDefs.length > 0) {
+      // `strict` is explicit: omitting it means "try strict" here, unlike Chat Completions.
+      body.tools = toolDefs.map(({ function: f }) => ({ type: "function", ...f, strict: f.strict === true }));
+      body.tool_choice = "auto";
+    }
+    if (this.config.temperature !== undefined) body.temperature = this.config.temperature;
+    if (this.config.maxTokens !== undefined) body.max_output_tokens = this.config.maxTokens;
+    if (isReasoningModel(model)) {
+      body.include = ["reasoning.encrypted_content"];
+      if (this.config.reasoningEffort) body.reasoning = { effort: this.config.reasoningEffort as any };
+    }
+    if (process.env.CLAW_DEBUG_REQUESTS) {
+      const items = (body.input as any[]).map((i) => i.type ?? i.role);
+      console.error("[claw-debug] input items:", items.join(" "));
+    }
+
+    const request = { signal: opts.abortSignal };
+    // A response can fail after HTTP 200, so reading it belongs inside the
+    // retry. Once text has been shown, a retry would print it twice.
+    let shown = false;
+    const onDelta = (text: string) => {
+      shown = true;
+      opts.onDelta?.(text);
+    };
+    return withRetry(async () => {
+      if (!opts.stream) {
+        return fromResponse(await this.client.responses.create({ ...body, stream: false }, request), model);
+      }
+      const stream = await this.client.responses.create({ ...body, stream: true }, request);
+      try {
+        return fromResponse(await readResponseStream(stream, onDelta), model);
+      } catch (e: any) {
+        const known = classifyError(e);
+        throw shown ? new FriendlyApiError(known.message, false) : known;
+      }
+    });
   }
 
   private async completeStreaming(

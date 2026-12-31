@@ -80,6 +80,14 @@ export function saveSession(
 }
 
 /**
+ * Where a resumed conversation is saved. A signed session keeps its transcript
+ * as signed, so continuing one starts a new file (undefined).
+ */
+export function resumedSessionId(config: ClawConfig, id: string): string | undefined {
+  return fs.existsSync(path.join(sessionsDir(config), `${id}.attest.json`)) ? undefined : id;
+}
+
+/**
  * Load a session. With no id, returns the most recently saved one (legacy
  * single-resume behavior, used by `--continue`).
  */

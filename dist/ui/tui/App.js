@@ -74,7 +74,7 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }) {
             console.log = (...a) => buf.push(a.map(String).join(" "));
             let cmdError = null;
             try {
-                await cmd.run(args, { agent, config, permissions, exit, sessionRef: sessionRef.current, reviewRef });
+                await cmd.run(args, { agent, config, permissions, exit, sessionRef: sessionRef.current, reviewRef, attestor: sessionAttestor });
             }
             catch (e) {
                 // try/finally without a catch restored console.log and then let the
@@ -115,7 +115,7 @@ export function App({ agent, config, permissions, hooks, sessionAttestor }) {
             ? `${text}\n  attached: ${prepared.attachments.join(", ")}`
             : text;
         push({ kind: "user", id: nextId(), text: userLine });
-        sessionAttestor?.recordUserPrompt(text);
+        sessionAttestor?.recordUserPrompt(prepared.content);
         agent.pushUser(prepared.content);
         setBusy(true);
         aborterRef.current = new AbortController();

@@ -41,6 +41,8 @@ export function loadConfig(overrides = {}) {
             DEFAULTS.model,
         apiKey,
         baseURL: process.env.OPENAI_BASE_URL ?? userSettings.baseURL,
+        api: apiChoice(process.env.OPENAI_CLAW_API ?? projectSettings.api ?? userSettings.api),
+        reasoningEffort: process.env.OPENAI_CLAW_REASONING_EFFORT ?? projectSettings.reasoningEffort ?? userSettings.reasoningEffort,
         maxTokens: projectSettings.maxTokens ?? userSettings.maxTokens,
         temperature: projectSettings.temperature ?? userSettings.temperature,
         contextWindow: projectSettings.contextWindow ?? userSettings.contextWindow ?? DEFAULTS.contextWindow,
@@ -60,6 +62,9 @@ export function loadConfig(overrides = {}) {
     };
     delete merged.models.default; // folded into `model` above
     return merged;
+}
+function apiChoice(value) {
+    return value === "responses" || value === "chat" ? value : undefined;
 }
 /** Collect the risky project settings, minus any the caller or shell overrides. */
 function projectOverrides(workdir, project, overrides) {

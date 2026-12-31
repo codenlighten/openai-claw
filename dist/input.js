@@ -20,8 +20,12 @@ export function prepareUserMessage(input, config) {
     const re = /(?:^|\s)@([^\s]+)/g;
     const refs = [];
     let m;
-    while ((m = re.exec(input)))
-        refs.push(m[1]);
+    while ((m = re.exec(input))) {
+        // "what is in @a.png?" means a.png, unless a file really has that name.
+        const trimmed = m[1].replace(/[?!.,;:)\]}'"]+$/, "");
+        const exists = (p) => fs.existsSync(path.resolve(config.workdir, p));
+        refs.push(trimmed && !exists(m[1]) && exists(trimmed) ? trimmed : m[1]);
+    }
     const seen = new Set();
     const textAppends = [];
     const images = [];

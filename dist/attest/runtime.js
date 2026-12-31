@@ -22,6 +22,8 @@ import { loadIdentity } from "./identity.js";
 export class SessionAttestor {
     config;
     attestor = null;
+    /** MCP leaves to repeat when a new session starts in this process. */
+    mcp = null;
     status;
     constructor(config, opts = {}) {
         this.config = config;
@@ -52,8 +54,26 @@ export class SessionAttestor {
     get leafCount() {
         return this.attestor?.leafCount ?? 0;
     }
-    recordUserPrompt(text) {
-        this.attestor?.record("user_prompt", { content: text });
+    /** Pass the message as sent, attachments included: that is what gets saved. */
+    recordUserPrompt(content) {
+        this.attestor?.record("user_prompt", { content });
+    }
+    /** The conversation was emptied: sign what follows as a new session. */
+    restart() {
+        const id = this.status === "disabled" ? null : loadIdentity(this.config);
+        if (!id)
+            return;
+        this.attestor = new Attestor(id);
+        this.status = "active";
+        if (this.mcp)
+            this.recordMcpServers(...this.mcp);
+    }
+    /** Another session was loaded: its history was not observed here, so don't sign it. */
+    stop() {
+        if (this.status !== "active")
+            return;
+        this.attestor = null;
+        this.status = "resumed";
     }
     onAgentEvent(evt) {
         this.attestor?.onAgentEvent(evt);
@@ -71,6 +91,7 @@ export class SessionAttestor {
      * unconsented when the project simply wasn't trusted.
      */
     recordMcpServers(servers, trustedByProject = true) {
+        this.mcp = [servers, trustedByProject];
         if (!this.attestor)
             return;
         for (const s of servers) {

@@ -18,7 +18,7 @@ async function requestBody(model: string, withTools: boolean): Promise<any> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
-  await new OpenAIClient({ model, apiKey: "x", baseURL } as ClawConfig).complete(
+  await new OpenAIClient({ model, apiKey: "x", baseURL, api: "chat" } as ClawConfig).complete(
     [{ role: "user", content: "hi" }],
     withTools ? [lsTool] : []
   );

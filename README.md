@@ -77,6 +77,8 @@ This honesty is what makes the project defensible:
 5. **Bitcoin block confirmation, immediately.** Initial OTS proofs are pending — they become Bitcoin-confirmed after the calendars' daily merge (~3 hours). Run `ots upgrade <file>.ots` after that to fetch the completed proof, then `ots verify -d <digest> <file>.ots`. Confirming the block itself needs a Bitcoin node; `claw attest export-ots` prints the exact commands with the digest filled in.
 6. **That an MCP tool call's provenance leaves describe *that* call.** Leaves store payload *hashes*, so the verifier cannot read them: it confirms an `mcp_attach`, an `mcp_tool_offered` and a `permission_decision` precede each MCP call, but not that they refer to the same server and tool, nor that the consent was granted rather than refused. Binding them by content requires `session.json` to record MCP events too — tracked for a follow-up.
 7. **Anything about the transcript, unless you supply it.** The signature covers leaf hashes, not session text. `claw audit verify` only reports `sessionAlignment` when the matching `session.json` is present; without it, a verified sidecar says a session of that shape occurred, not what was in it.
+8. **The model's reasoning.** With reasoning models, `session.json` also holds encrypted reasoning items so a session can resume. They are opaque, have no leaves of their own, and the audit ignores them.
+9. **Message order and tool output.** `sessionAlignment` compares prompts, replies, tool calls and compaction summaries by content and count. It does not notice messages that were only reordered, or an edited tool result (transcripts store tool output truncated). After a compaction, messages from before it are vouched for only by the signed summary.
 
 ---
 
@@ -222,6 +224,8 @@ Optional environment overrides:
 | Variable | Purpose |
 | -------- | ------- |
 | `OPENAI_CLAW_MODEL` | Model to use (default `gpt-6-luna`) |
+| `OPENAI_CLAW_API` | Force `responses` or `chat`. Default: the Responses API for `api.openai.com`, Chat Completions for any other base URL |
+| `OPENAI_CLAW_REASONING_EFFORT` | `none` to `max`, for reasoning models (default: the model's own). Reasoning is billed as output |
 | `OPENAI_BASE_URL` | Alternative API base (Azure, vLLM, OpenRouter, …) |
 | `OPENAI_CLAW_SEARCH_PROVIDER` | `duckduckgo` (default) or `tavily` |
 | `TAVILY_API_KEY` | API key for Tavily web search |
@@ -230,7 +234,7 @@ Optional environment overrides:
 
 Persistent settings live in `~/.openai-claw/settings.json` and (per project) `<workdir>/.claw/settings.json`. Project settings win, but three of them wait for the trust prompt: `baseURL`, `permissionMode` and `allowedTools`.
 
-From a `.env` in the working directory, claw reads only `OPENAI_API_KEY`, `OPENAI_CLAW_MODEL`, `OPENAI_CLAW_STRICT_TOOLS`, `OPENAI_CLAW_SEARCH_PROVIDER` and `TAVILY_API_KEY`, plus `OPENAI_BASE_URL` once the project is trusted. Put anything else in your shell or `~/.openai-claw/.env`.
+From a `.env` in the working directory, claw reads only `OPENAI_API_KEY`, `OPENAI_CLAW_MODEL`, `OPENAI_CLAW_API`, `OPENAI_CLAW_REASONING_EFFORT`, `OPENAI_CLAW_STRICT_TOOLS`, `OPENAI_CLAW_SEARCH_PROVIDER` and `TAVILY_API_KEY`, plus `OPENAI_BASE_URL` once the project is trusted. Put anything else in your shell or `~/.openai-claw/.env`.
 
 ## Security model
 

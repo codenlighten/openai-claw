@@ -9,7 +9,8 @@ import { listMemories, writeMemory, deleteMemory } from "../memory/index.js";
 import { listSkills, findSkill } from "../skills/index.js";
 import { setPlanMode, planModeExtra } from "../planmode.js";
 import type { PermissionManager } from "../permissions/index.js";
-import { loadSession, saveSession, listSessions, forkSession } from "../session.js";
+import { loadSession, saveSession, listSessions, forkSession, resumedSessionId } from "../session.js";
+import type { SessionAttestor } from "../attest/index.js";
 import { loadMcpServerSpecs, getMcpDirectory } from "../mcp/index.js";
 import { readCostLog, costByDay, costByModel } from "../cost.js";
 import { buildIndex, loadIndex, semanticSearch } from "../rag/index.js";
@@ -27,6 +28,8 @@ export interface CommandContext {
   sessionRef?: { current?: string };
   /** Mutable holder for the last /self-review report, consumed by /self-review-accept. */
   reviewRef?: { current?: unknown };
+  /** Kept in step with commands that replace or rewrite the conversation. */
+  attestor?: SessionAttestor;
 }
 
 export interface SlashCommand {
@@ -55,6 +58,9 @@ export const builtinCommands: SlashCommand[] = [
     description: "Clear the conversation (keep system prompt)",
     run(_args, ctx) {
       ctx.agent.clear(true);
+      // The cleared conversation stays saved; the next turn starts a new session.
+      if (ctx.sessionRef) ctx.sessionRef.current = undefined;
+      ctx.attestor?.restart();
       console.log(chalk.dim("conversation cleared"));
     },
   },
@@ -329,7 +335,11 @@ export const builtinCommands: SlashCommand[] = [
         return;
       }
       ctx.agent.replaceConversation(data.messages);
-      if (ctx.sessionRef) ctx.sessionRef.current = data.id;
+      if (ctx.sessionRef) ctx.sessionRef.current = resumedSessionId(ctx.config, data.id);
+      if (ctx.attestor?.enabled) {
+        ctx.attestor.stop();
+        console.log(chalk.dim("[attest] not attesting a resumed session; /clear starts a new signed one"));
+      }
       console.log(
         chalk.dim(`resumed ${data.messages.length} message(s) from session ${data.id} (saved ${data.savedAt})`)
       );
@@ -338,18 +348,20 @@ export const builtinCommands: SlashCommand[] = [
   {
     name: "save",
     description: "Force-save the current session",
-    run(_args, ctx) {
+    async run(_args, ctx) {
       const { id, file } = saveSession(ctx.config, ctx.agent.conversation, ctx.sessionRef?.current);
       if (ctx.sessionRef) ctx.sessionRef.current = id;
+      await ctx.attestor?.writeSidecar(id);
       console.log(chalk.dim(`saved → ${file}`));
     },
   },
   {
     name: "fork",
     description: "Fork the current conversation as a new session id",
-    run(_args, ctx) {
+    async run(_args, ctx) {
       const { id } = forkSession(ctx.config, ctx.agent.conversation);
       if (ctx.sessionRef) ctx.sessionRef.current = id;
+      await ctx.attestor?.writeSidecar(id);
       console.log(chalk.dim(`forked to ${id}`));
     },
   },
@@ -387,6 +399,7 @@ export const builtinCommands: SlashCommand[] = [
       if (!r) {
         console.log(chalk.dim("(nothing to compact)"));
       } else {
+        ctx.attestor?.onAgentEvent({ type: "compaction", data: { summary: r.summary } });
         console.log(chalk.dim(`compacted ${r.before}→${r.after} tokens`));
       }
     },

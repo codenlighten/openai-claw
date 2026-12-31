@@ -47,6 +47,7 @@ const cfg = (): ClawConfig => ({
   projectDir: tmp,
   memoryDir: tmp,
   model: "test",
+  api: "chat", // the mock above speaks Chat Completions
   apiKey: "x",
   allowedTools: [],
   deniedTools: [],
