@@ -3,8 +3,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 export class HookRunner {
     hooks = [];
+    /** Project hooks run only in a project the user trusted, unless told otherwise. */
     constructor(config, opts = {}) {
-        this.hooks = loadHooks(config, opts.includeProject ?? true);
+        this.hooks = loadHooks(config, opts.includeProject ?? config.trustProjectDefinitions === true);
     }
     async run(event, payload) {
         const matches = this.hooks.filter((h) => {

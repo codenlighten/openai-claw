@@ -32,7 +32,7 @@ export interface ClawConfig {
   maxTurns: number;
   maxToolResultChars: number;
   /**
-   * Whether <workdir>/.claw agent and skill definitions may be loaded. Set by
+   * Whether <workdir>/.claw hooks, agents and skills may be used. Set by
    * resolveProjectTrust; absent means "not yet resolved", which is treated as
    * NOT trusted. Their text reaches the model's system prompt, so an entry
    * point that never resolves trust must not load them.

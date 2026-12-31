@@ -29,8 +29,9 @@ interface HookOutcome {
 
 export class HookRunner {
   private hooks: HookDefinition[] = [];
+  /** Project hooks run only in a project the user trusted, unless told otherwise. */
   constructor(config: ClawConfig, opts: { includeProject?: boolean } = {}) {
-    this.hooks = loadHooks(config, opts.includeProject ?? true);
+    this.hooks = loadHooks(config, opts.includeProject ?? config.trustProjectDefinitions === true);
   }
 
   async run(event: HookEvent, payload: Record<string, unknown>): Promise<HookOutcome[]> {

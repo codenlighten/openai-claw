@@ -429,7 +429,9 @@ export const builtinCommands: SlashCommand[] = [
     run(_args, ctx) {
       const userSettings = readJsonOr(path.join(ctx.config.homeDir, "settings.json"), {});
       const projSettings = readJsonOr(path.join(ctx.config.workdir, ".claw", "settings.json"), {});
-      const all = [...(userSettings.hooks ? entriesOf(userSettings.hooks) : []), ...(projSettings.hooks ? entriesOf(projSettings.hooks) : [])];
+      const trusted = ctx.config.trustProjectDefinitions === true;
+      if (projSettings.hooks && !trusted) console.log(chalk.yellow("this project's own hooks are off: you have not trusted it"));
+      const all = [...(userSettings.hooks ? entriesOf(userSettings.hooks) : []), ...(projSettings.hooks && trusted ? entriesOf(projSettings.hooks) : [])];
       if (all.length === 0) {
         console.log(chalk.dim("(no hooks configured — add `hooks` to settings.json)"));
         return;
