@@ -342,7 +342,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.5.0 | Auditor Experience | `claw audit verify`, `claw identity`, reproducible demo fixtures |
 | 0.6.0 | MCP Attestation | per-MCP-tool provenance (`mcp_attach`, `mcp_tool_offered`, `mcpProvenance`) signed into the Merkle tree; strict-mode tool schemas + dispatch-layer arg validation |
 | 0.7.x | Hardening | stricter command approvals, project trust, dashboard on localhost only |
-| **0.8.0** | Current models | Responses API with reasoning across tool calls, GPT-6 defaults, trust and approval fixes, audits that accept every honest session |
+| 0.8.0 | Current models | Responses API with reasoning across tool calls, GPT-6 defaults, trust and approval fixes, audits that accept every honest session |
+| **0.9.0** | Trust and file access | project trust follows content, file tools ask before leaving the project, permission prompt fixes |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
