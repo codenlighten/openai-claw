@@ -1,3 +1,4 @@
+import { RunawayGuard } from "./runaway.js";
 /**
  * Conversation → Responses API input.
  *
@@ -142,8 +143,21 @@ function isJson(s) {
 /** Forward text as it arrives; return the final response. */
 export async function readResponseStream(stream, onDelta) {
     let current = -1; // output index of the message being streamed
+    let guard; // for the message or tool call being sent
     for await (const event of stream) {
+        // Sent every few seconds; the SDK's types do not know it.
+        if (event.type === "keepalive")
+            guard?.waiting();
         switch (event.type) {
+            case "response.output_item.added":
+                guard = event.item.type === "reasoning" ? undefined : new RunawayGuard();
+                break;
+            case "response.output_item.done":
+                guard = undefined;
+                break;
+            case "response.function_call_arguments.delta":
+                guard?.add(event.delta);
+                break;
             case "response.output_text.delta":
             case "response.refusal.delta":
                 if (!event.delta)
@@ -153,6 +167,7 @@ export async function readResponseStream(stream, onDelta) {
                     onDelta?.("\n\n");
                 current = event.output_index;
                 onDelta?.(event.delta);
+                guard?.add(event.delta);
                 break;
             case "response.completed":
             case "response.incomplete":

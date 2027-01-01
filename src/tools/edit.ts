@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createPatch } from "diff";
+import { existingTestNote } from "./existing-tests.js";
 import { type Tool, ok, err } from "./types.js";
 
 export const editTool: Tool<{
@@ -14,17 +15,23 @@ export const editTool: Tool<{
     "Perform an exact string replacement in a file. old_string must be unique unless replace_all is true. Preserve exact indentation. For renames or sweeping changes, use replace_all.",
   needsPermission: true,
   mutates: true,
+  ordered: true,
+  mayBeEmpty: ["new_string"],
   paths: (input) => [{ path: input.file_path, write: true }],
   parameters: {
     type: "object",
     properties: {
       file_path: { type: "string", description: "Absolute path to the file to modify" },
-      old_string: { type: "string", description: "Exact text to replace" },
-      new_string: { type: "string", description: "Replacement text (must differ from old_string)" },
+      // Before the texts on purpose. Strict mode demands every field, and a model
+      // that has written new_string wants to end the call. With a field still to
+      // come, gpt-6-luna filled new_string with junk in 6 of 80 replays of one
+      // saved request, and in none of 80 with this order.
       replace_all: {
         type: "boolean",
         description: "Replace all occurrences instead of requiring uniqueness (default false)",
       },
+      old_string: { type: "string", description: "Exact text to replace" },
+      new_string: { type: "string", description: "Replacement text (must differ from old_string; empty deletes it)" },
     },
     required: ["file_path", "old_string", "new_string"],
   },
@@ -65,7 +72,7 @@ export const editTool: Tool<{
     const finalText = usesCRLF ? updated.replace(/\n/g, "\r\n") : updated;
     fs.writeFileSync(fp, finalText, "utf8");
     const patch = createPatch(path.relative(ctx.config.workdir, fp), original, finalText, "", "");
-    return { content: summary, display: patch };
+    return { content: summary + existingTestNote(ctx.config.workdir, fp, original, finalText), display: patch };
   },
   preview: (input) => `Edit ${input.file_path}`,
 };

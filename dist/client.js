@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { RunawayGuard } from "./runaway.js";
 import { fromResponse, isReasoningModel, readResponseStream, toResponsesInput } from "./responses.js";
 export function resolveModel(config, role = "default") {
     // `model` is what --model, OPENAI_CLAW_MODEL and /model set, so it is the
@@ -96,6 +97,8 @@ export class FriendlyApiError extends Error {
         this.name = "FriendlyApiError";
     }
 }
+/** Connection failures that may pass. Others, like an expired certificate, do not. */
+const TRANSIENT = /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EPIPE|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_(SOCKET|\w+_TIMEOUT))$/;
 function classifyError(e) {
     const status = e?.status ?? e?.response?.status;
     const code = e?.code;
@@ -119,20 +122,66 @@ function classifyError(e) {
         return new FriendlyApiError(`OpenAI server error (${status}). ${msg}`, true);
     }
     // Failures reported inside a response carry a code and no HTTP status.
+    if (code === "runaway_output")
+        return new FriendlyApiError(`The reply was stopped: ${msg}.`, true);
     if (code === "server_error" || code === "rate_limit_exceeded") {
         return new FriendlyApiError(`OpenAI error (${code}). ${msg}`, true);
     }
-    if (code === "ECONNRESET" || code === "ENOTFOUND" || code === "ETIMEDOUT" || code === "EAI_AGAIN") {
-        return new FriendlyApiError(`Network error (${code}). Check your connection.`, true);
-    }
-    if (e?.name === "AbortError" || msg.includes("aborted")) {
+    if (e?.name === "AbortError" || e instanceof OpenAI.APIUserAbortError || msg.includes("aborted")) {
         return new FriendlyApiError("Request aborted.", false);
     }
+    // The SDK reports a lost connection as "Connection error." and keeps the code
+    // in the cause; one lost while reading has only a message. A long task must
+    // not end because the network was away for a moment.
+    const cause = [code, e?.cause?.code, e?.cause?.cause?.code].find((c) => typeof c === "string");
+    if (cause ? TRANSIENT.test(cause) : e instanceof OpenAI.APIConnectionError || /^(terminated|premature close|fetch failed)$/i.test(msg)) {
+        return new FriendlyApiError(`Network error (${cause ?? msg}). Check your connection.`, true);
+    }
+    // A bad certificate, say: waiting does not help, and the code says what it is.
+    if (cause && e instanceof OpenAI.APIConnectionError)
+        return new FriendlyApiError(`${msg} (${cause})`, false);
     return new FriendlyApiError(msg, false);
 }
+// A reply can stop arriving without the connection closing, and then nothing
+// would ever end the wait. OpenAI sends an event about every 5 seconds even
+// while a model reasons (measured up to 16,000 reasoning tokens). Another
+// server may be silent for as long as it reads the prompt.
+const silenceLimit = (config) => (config.baseURL ? 600_000 : 90_000);
+/** The stream, ending with an error when nothing arrives for `ms`. */
+export async function* withSilenceLimit(stream, ms) {
+    const it = stream[Symbol.asyncIterator]();
+    let stalled = false;
+    try {
+        while (true) {
+            let timer;
+            const silence = new Promise((_, reject) => {
+                timer = setTimeout(() => {
+                    stalled = true;
+                    reject(Object.assign(new Error("the reply stopped arriving"), { code: "ETIMEDOUT" }));
+                }, ms);
+            });
+            const next = it.next();
+            next.catch(() => { }); // it also fails once the request is aborted below
+            const r = await Promise.race([next, silence]).finally(() => clearTimeout(timer));
+            if (r.done)
+                return;
+            yield r.value;
+        }
+    }
+    finally {
+        stream.controller?.abort();
+        // Waiting for a stalled iterator to close would hang all over again.
+        if (!stalled)
+            await it.return?.();
+    }
+}
+/** No new attempt after this long: each may have waited for its own limit. */
+const MAX_RETRYING_MS = 600_000;
 async function withRetry(fn, opts = {}) {
-    const maxAttempts = opts.maxAttempts ?? 4;
+    // Waits about 25 seconds in all, besides the SDK's own two quick retries.
+    const maxAttempts = opts.maxAttempts ?? 6;
     const baseDelay = opts.baseDelayMs ?? 750;
+    const start = Date.now();
     let lastErr;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
@@ -141,11 +190,23 @@ async function withRetry(fn, opts = {}) {
         catch (e) {
             const friendly = e instanceof FriendlyApiError ? e : classifyError(e);
             lastErr = friendly;
-            if (!friendly.retryable || attempt === maxAttempts)
+            if (!friendly.retryable || attempt === maxAttempts || Date.now() - start > MAX_RETRYING_MS)
                 throw friendly;
             const jitter = Math.random() * 200;
             const delay = baseDelay * Math.pow(2, attempt - 1) + jitter;
-            await new Promise((r) => setTimeout(r, delay));
+            await new Promise((r) => {
+                if (opts.signal?.aborted)
+                    return r();
+                const timer = setTimeout(done, delay);
+                function done() {
+                    clearTimeout(timer);
+                    opts.signal?.removeEventListener("abort", done);
+                    r();
+                }
+                opts.signal?.addEventListener("abort", done);
+            });
+            if (opts.signal?.aborted)
+                throw new FriendlyApiError("Request aborted.", false);
         }
     }
     throw lastErr ?? new FriendlyApiError("unknown error", false);
@@ -203,7 +264,7 @@ export class OpenAIClient {
         if (opts.stream) {
             return this.completeStreaming(body, opts);
         }
-        const response = await withRetry(() => this.client.chat.completions.create(body, { signal: opts.abortSignal }));
+        const response = await withRetry(() => this.client.chat.completions.create(body, { signal: opts.abortSignal }), { signal: opts.abortSignal });
         const choice = response.choices[0];
         return {
             content: choice.message.content ?? null,
@@ -257,7 +318,8 @@ export class OpenAIClient {
             if (!opts.stream) {
                 return fromResponse(await this.client.responses.create({ ...body, stream: false }, request), model);
             }
-            const stream = await this.client.responses.create({ ...body, stream: true }, request);
+            const limit = silenceLimit(this.config);
+            const stream = withSilenceLimit(await this.client.responses.create({ ...body, stream: true }, { ...request, timeout: limit }), limit);
             try {
                 return fromResponse(await readResponseStream(stream, onDelta), model);
             }
@@ -265,59 +327,69 @@ export class OpenAIClient {
                 const known = classifyError(e);
                 throw shown ? new FriendlyApiError(known.message, false) : known;
             }
-        });
+        }, { signal: opts.abortSignal });
     }
     async completeStreaming(body, opts) {
         body.stream = true;
         body.stream_options = { include_usage: true };
-        const stream = await withRetry(() => this.client.chat.completions.create(body, { signal: opts.abortSignal }));
+        const limit = silenceLimit(this.config);
         let content = "";
-        const toolCalls = new Map();
+        let toolCalls = new Map();
         let finishReason = "stop";
         let usage;
-        try {
-            for await (const chunk of stream) {
-                const choice = chunk.choices?.[0];
-                if (!choice) {
-                    if (chunk.usage) {
-                        usage = {
-                            prompt_tokens: chunk.usage.prompt_tokens,
-                            completion_tokens: chunk.usage.completion_tokens,
-                            total_tokens: chunk.usage.total_tokens,
-                            cached_tokens: chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,
-                        };
+        await withRetry(async () => {
+            const stream = await this.client.chat.completions.create(body, { signal: opts.abortSignal, timeout: limit });
+            toolCalls = new Map();
+            const guard = new RunawayGuard();
+            try {
+                for await (const chunk of withSilenceLimit(stream, limit)) {
+                    const choice = chunk.choices?.[0];
+                    if (!choice) {
+                        if (chunk.usage) {
+                            usage = {
+                                prompt_tokens: chunk.usage.prompt_tokens,
+                                completion_tokens: chunk.usage.completion_tokens,
+                                total_tokens: chunk.usage.total_tokens,
+                                cached_tokens: chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,
+                            };
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                const delta = choice.delta;
-                if (delta?.content) {
-                    content += delta.content;
-                    opts.onDelta?.(delta.content);
-                }
-                if (delta?.tool_calls) {
-                    for (const tc of delta.tool_calls) {
-                        const idx = tc.index ?? 0;
-                        const existing = toolCalls.get(idx) ?? {
-                            id: tc.id ?? "",
-                            type: "function",
-                            function: { name: "", arguments: "" },
-                        };
-                        if (tc.id)
-                            existing.id = tc.id;
-                        if (tc.function?.name)
-                            existing.function.name += tc.function.name;
-                        if (tc.function?.arguments)
-                            existing.function.arguments += tc.function.arguments;
-                        toolCalls.set(idx, existing);
+                    const delta = choice.delta;
+                    if (delta?.content) {
+                        content += delta.content;
+                        opts.onDelta?.(delta.content);
+                        guard.add(delta.content);
                     }
+                    if (delta?.tool_calls) {
+                        for (const tc of delta.tool_calls) {
+                            const idx = tc.index ?? 0;
+                            const existing = toolCalls.get(idx) ?? {
+                                id: tc.id ?? "",
+                                type: "function",
+                                function: { name: "", arguments: "" },
+                            };
+                            if (tc.id)
+                                existing.id = tc.id;
+                            if (tc.function?.name)
+                                existing.function.name += tc.function.name;
+                            if (tc.function?.arguments) {
+                                existing.function.arguments += tc.function.arguments;
+                                guard.add(tc.function.arguments);
+                            }
+                            toolCalls.set(idx, existing);
+                        }
+                    }
+                    if (choice.finish_reason)
+                        finishReason = choice.finish_reason;
                 }
-                if (choice.finish_reason)
-                    finishReason = choice.finish_reason;
             }
-        }
-        catch (e) {
-            throw e instanceof FriendlyApiError ? e : classifyError(e);
-        }
+            catch (e) {
+                const known = e instanceof FriendlyApiError ? e : classifyError(e);
+                // Once text has been shown, a retry would print it twice.
+                throw content ? new FriendlyApiError(known.message, false) : known;
+            }
+        }, { signal: opts.abortSignal });
         // Validate assembled tool calls — discard malformed ones rather than letting
         // the agent reply "Tool not found" or crash on JSON.parse downstream.
         const validTools = [];

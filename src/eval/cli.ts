@@ -2,18 +2,27 @@
 import { loadEnvFiles } from "../env.js";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import chalk from "chalk";
 import { runEvalSuite } from "./index.js";
+import { sandboxProblem } from "../sandbox.js";
 
 loadEnvFiles();
 
 async function main() {
-  const dir = process.argv[2] ?? path.resolve(process.cwd(), "test", "evals");
+  const args = process.argv.slice(2);
+  const sandbox = args.includes("--sandbox");
+  const why = sandbox ? sandboxProblem({ workdir: os.tmpdir() } as any) : null;
+  if (why) {
+    console.error(chalk.red(`--sandbox cannot be used here: ${why}`));
+    process.exit(2);
+  }
+  const dir = args.find((a) => !a.startsWith("--")) ?? path.resolve(process.cwd(), "test", "evals");
   if (!fs.existsSync(dir)) {
     console.error(chalk.red(`eval dir not found: ${dir}`));
     process.exit(2);
   }
-  console.error(chalk.dim(`running evals from ${dir}…`));
+  console.error(chalk.dim(`running evals from ${dir}${sandbox ? " with the sandbox on" : ""}…`));
   const report = await runEvalSuite(dir, (r, i, total) => {
     const status = r.passed ? chalk.green("✓") : chalk.red("✗");
     const cost = r.costUSD > 0 ? ` $${r.costUSD.toFixed(4)}` : "";
@@ -23,7 +32,7 @@ async function main() {
       `${counter} ${status} ${r.id}  turns=${r.turns}  ${(r.durationMs / 1000).toFixed(1)}s${cost}${chalk.dim(tools)}`
     );
     if (!r.passed) for (const f of r.failures) console.log(`    ${chalk.red(f)}`);
-  });
+  }, { sandbox });
   const summary = `${report.passed}/${report.cases} passed`;
   const out = report.passed === report.cases ? chalk.green(summary) : chalk.red(summary);
   console.log(`\n${out}  total cost: $${report.totalCostUSD.toFixed(4)}`);

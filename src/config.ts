@@ -66,7 +66,9 @@ const DEFAULTS = {
   contextWindow: 200_000,
   compactThreshold: 0.85,
   permissionMode: "ask" as const,
-  maxTurns: 50,
+  // A guard against loops, not a budget: real tasks take 50 turns and more, and
+  // stopping in the middle of an edit leaves broken code behind.
+  maxTurns: 200,
   maxToolResultChars: 50_000,
   models: { cheap: "gpt-6-luna", reasoning: "gpt-6-sol" } as Partial<
     Record<ModelRole, string>

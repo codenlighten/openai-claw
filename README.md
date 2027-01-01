@@ -186,7 +186,7 @@ Alongside the audit story, claw is a full coding agent — competitive surface w
 - **Dashboard** — `claw dashboard` serves a loopback-only web UI for cost, sessions, evals
 - **Notifications** — desktop notifications for long-running tools and session completion
 - **Self-review** — `/review` asks the agent to critique the current branch's diff
-- **Evals** — `npm run eval` runs 14 scenario-based regression cases against the agent in sandboxed repos (real model calls, so it costs money)
+- **Evals** — `npm run eval` runs 16 scenario-based regression cases against the agent in sandboxed repos (real model calls, so it costs money); add `-- --sandbox` to run their commands in the sandbox
 - **Shell escape** — prefix any input with `!` to run it directly in the shell
 - **One-shot mode** — `claw -p "your prompt"` runs once and prints the answer
 
@@ -361,7 +361,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.11.1 | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
 | 0.12.0 | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
 | 0.13.0 | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
-| **0.14.0** | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
+| 0.14.0 | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
+| **0.15.0** | Long tasks | brief connection losses no longer end a task; runaway and silent replies are stopped and repeated; edits apply in order; 200 turns instead of 50 |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 

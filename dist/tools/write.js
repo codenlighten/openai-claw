@@ -1,12 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createPatch } from "diff";
+import { existingTestNote } from "./existing-tests.js";
 import { err } from "./types.js";
 export const writeTool = {
     name: "Write",
     description: "Write contents to a file. Creates the file if missing, overwrites if it exists. Use absolute paths. For modifying existing files, prefer the Edit tool instead — it only sends the diff.",
     needsPermission: true,
     mutates: true,
+    ordered: true,
+    mayBeEmpty: ["content"],
     paths: (input) => [{ path: input.file_path, write: true }],
     parameters: {
         type: "object",
@@ -34,7 +37,7 @@ export const writeTool = {
                 ? `Overwrote ${fp} (${content.length} bytes)${keepCRLF ? " [kept CRLF line endings]" : ""}`
                 : `Created ${fp} (${content.length} bytes)`;
             const patch = createPatch(path.relative(ctx.config.workdir, fp), before, content, "", "");
-            return { content: summary, display: patch };
+            return { content: summary + existingTestNote(ctx.config.workdir, fp, before, content), display: patch };
         }
         catch (e) {
             return err(`Failed to write ${fp}: ${e?.message ?? String(e)}`);

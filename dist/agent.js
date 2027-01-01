@@ -139,7 +139,7 @@ export function normalizeNulls(input) {
  *
  * Returns null on success or a directive error message the model can act on.
  */
-export function validateToolInput(input, schema) {
+export function validateToolInput(input, schema, mayBeEmpty = []) {
     const required = schema.required ?? [];
     const properties = schema.properties ?? {};
     const missing = [];
@@ -158,7 +158,7 @@ export function validateToolInput(input, schema) {
             continue;
         }
         const isString = propType === "string" || (Array.isArray(propType) && propType.includes("string"));
-        if (isString && typeof val === "string" && val.length === 0) {
+        if (isString && typeof val === "string" && val.length === 0 && !mayBeEmpty.includes(key)) {
             empty.push(key);
         }
     }
@@ -440,11 +440,31 @@ export class Agent {
                 handler({ type: "done", data: { finishReason: completion.finish_reason } });
                 return;
             }
-            // Execute all tool calls in parallel; preserve original order when appending tool messages.
+            // Execute tool calls in parallel, except that an edit takes its place in
+            // line: a test run sent along with edits must see all of them. Preserve original order when appending tool messages.
             // Use allSettled so that even if executeTool throws unexpectedly (despite its own
             // try/catch), every assistant tool_call still gets a paired tool message — otherwise
             // OpenAI rejects subsequent requests with "tool_call_ids did not have response messages".
-            const settled = await Promise.allSettled(completion.tool_calls.map((call) => this.executeTool(call, ctx, handler)));
+            const started = [];
+            for (const call of completion.tool_calls) {
+                const ordered = this.toolsByName.get(call.function.name)?.ordered === true;
+                const before = started.filter((s) => ordered || s.ordered).map((s) => s.result);
+                // A command sent along with an edit counts on it: testing or committing
+                // without the change would mislead. Other edits check their own text.
+                const needsEdits = !ordered && this.toolsByName.get(call.function.name)?.mutates === true;
+                const result = before.length
+                    ? Promise.allSettled(before).then((done) => {
+                        const failed = done.some((d) => d.status === "rejected" || d.value.isError);
+                        if (!needsEdits || !failed)
+                            return this.executeTool(call, ctx, handler);
+                        const content = "Not run: an edit before it in the same response failed. Fix that edit first.";
+                        handler({ type: "tool_result", data: { name: call.function.name, content, isError: true, callId: call.id } });
+                        return { content, isError: true };
+                    })
+                    : this.executeTool(call, ctx, handler);
+                started.push({ ordered, result });
+            }
+            const settled = await Promise.allSettled(started.map((s) => s.result));
             for (let i = 0; i < completion.tool_calls.length; i++) {
                 const call = completion.tool_calls[i];
                 const outcome = settled[i];
@@ -483,7 +503,7 @@ export class Agent {
         // and surfaced as confusing errors like 'paths[0] must be of type string'.
         // Validation must run BEFORE null-normalization — strict-mode optional fields
         // arrive as legitimate nulls that we must NOT confuse with truly-missing keys.
-        const validationError = validateToolInput(parsedInput, tool.parameters);
+        const validationError = validateToolInput(parsedInput, tool.parameters, tool.mayBeEmpty);
         if (validationError)
             return reject(`${tool.name}: ${validationError}`);
         // Strict-mode schemas force optional fields to be present (often as null).
