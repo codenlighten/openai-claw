@@ -46,3 +46,35 @@ it("keeps the answers before and after the changed-tests question apart", async 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("exits with 1 when the answer was cut off", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claw-oneshot-"));
+  let reason = "length";
+  const server = http.createServer((req, res) => {
+    req.resume().on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const choice of [{ delta: { content: "Half an ans" }, finish_reason: null }, { delta: {}, finish_reason: reason }]) {
+        res.write(`data: ${JSON.stringify({ choices: [{ index: 0, ...choice }] })}\n\n`);
+      }
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const env = { PATH: process.env.PATH, HOME: dir, OPENAI_API_KEY: "x", OPENAI_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` };
+    const run = async () => {
+      const child = spawn(process.execPath, [cli, "-p", "go"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", errors = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (errors += d));
+      const code = await new Promise((r) => child.on("close", r));
+      return { code, out, warned: errors.includes("was cut off") };
+    };
+    expect(await run()).toEqual({ code: 1, out: "Half an ans\n", warned: true });
+    reason = "stop";
+    expect(await run()).toEqual({ code: 0, out: "Half an ans\n", warned: false });
+  } finally {
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);

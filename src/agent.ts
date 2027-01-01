@@ -197,6 +197,9 @@ export function validateToolInput(input: any, schema: { properties?: Record<stri
       empty.push(key);
     }
   }
+  // Models do send these. Glob's library throws on one outside any promise, which ended the whole program.
+  const zero = ["path", "file_path", "pattern"].filter((k) => typeof input?.[k] === "string" && input[k].includes("\0"));
+  if (zero.length) return `Invalid arguments — ${zero.join(", ")} contains a zero character (\\u0000). Re-issue the call without it.`;
   if (missing.length === 0 && empty.length === 0) return null;
   const parts: string[] = [];
   if (missing.length) {
