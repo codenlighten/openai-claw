@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createPatch } from "diff";
+import { existingTestNote } from "./existing-tests.js";
 import { type Tool, ok, err } from "./types.js";
 
 export const writeTool: Tool<{ file_path: string; content: string }> = {
@@ -37,7 +38,7 @@ export const writeTool: Tool<{ file_path: string; content: string }> = {
         ? `Overwrote ${fp} (${content.length} bytes)${keepCRLF ? " [kept CRLF line endings]" : ""}`
         : `Created ${fp} (${content.length} bytes)`;
       const patch = createPatch(path.relative(ctx.config.workdir, fp), before, content, "", "");
-      return { content: summary, display: patch };
+      return { content: summary + existingTestNote(ctx.config.workdir, fp, before, content), display: patch };
     } catch (e: any) {
       return err(`Failed to write ${fp}: ${e?.message ?? String(e)}`);
     }

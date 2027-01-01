@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createPatch } from "diff";
+import { existingTestNote } from "./existing-tests.js";
 import { err } from "./types.js";
 export const editTool = {
     name: "Edit",
@@ -60,7 +61,7 @@ export const editTool = {
         const finalText = usesCRLF ? updated.replace(/\n/g, "\r\n") : updated;
         fs.writeFileSync(fp, finalText, "utf8");
         const patch = createPatch(path.relative(ctx.config.workdir, fp), original, finalText, "", "");
-        return { content: summary, display: patch };
+        return { content: summary + existingTestNote(ctx.config.workdir, fp, original, finalText), display: patch };
     },
     preview: (input) => `Edit ${input.file_path}`,
 };

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import OpenAI from "openai";
 import { Agent } from "../src/agent.js";
-import { OpenAIClient } from "../src/client.js";
+import { OpenAIClient, withSilenceLimit } from "../src/client.js";
 import { loadConfig } from "../src/config.js";
 import { editTool } from "../src/tools/edit.js";
 import { writeTool } from "../src/tools/write.js";
@@ -125,4 +127,114 @@ describe("a lost connection", () => {
       expect(Date.now() - t).toBeLessThan(4_500);
     } finally { s.close(); }
   }, 30_000);
+});
+
+describe("a reply that stops arriving", () => {
+  afterEach(() => void vi.useRealTimers());
+  const user = [{ role: "user" as const, content: "hi" }];
+  /** Sends these events, then nothing: no end and no error. */
+  const stalled = (events: object[], state: { aborted?: boolean }) => ({
+    controller: { abort: () => void (state.aborted = true) },
+    async *[Symbol.asyncIterator]() {
+      yield* events;
+      await new Promise(() => {});
+    },
+  });
+  const whole = (events: object[]) => ({ async *[Symbol.asyncIterator]() { yield* events; } });
+  const answer = { id: "r", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] };
+  const replies = {
+    responses: { start: { type: "response.created" }, text: { type: "response.output_text.delta", output_index: 0, delta: "half" }, end: { type: "response.completed", response: answer } },
+    chat: { start: { choices: [{ delta: {} }] }, text: { choices: [{ delta: { content: "half" } }] }, end: { choices: [{ delta: { content: "back" }, finish_reason: "stop" }] } },
+  };
+
+  for (const api of ["responses", "chat"] as const) {
+    const make = (queue: object[]) => {
+      const client = new OpenAIClient(cfg({ api, model: "gpt-6-luna" }));
+      const create = vi.fn(async () => queue.shift()!);
+      (client as any).client = { responses: { create }, chat: { completions: { create } } };
+      return { client, create };
+    };
+
+    it(`is asked for again (${api})`, async () => {
+      vi.useFakeTimers();
+      const state: { aborted?: boolean } = {};
+      const { client, create } = make([stalled([replies[api].start], state), whole([replies[api].end])]);
+      const done = client.complete(user, [], { stream: true });
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(create).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect((await done).content).toBe("back");
+      expect(state.aborted).toBe(true);
+    });
+
+    it(`ends with an error when half of it was already shown (${api})`, async () => {
+      vi.useFakeTimers();
+      const { client, create } = make([stalled([replies[api].text], {})]);
+      const done = client.complete(user, [], { stream: true }).catch((e) => e.message);
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect(await done).toMatch(/ETIMEDOUT/);
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it("has its connection closed before the next attempt", async () => {
+    let closed = false;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      res.on("close", () => (closed = true));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('data: {"type":"response.created"}\n\n');
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const sdk = new OpenAI({ apiKey: "x", baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` });
+      const stream = await sdk.responses.create({ model: "m", input: "hi", stream: true });
+      const seen: string[] = [];
+      await expect((async () => { for await (const e of withSilenceLimit(stream, 200)) seen.push(e.type); })()).rejects.toThrow(/stopped arriving/);
+      expect(seen).toEqual(["response.created"]);
+      await expect.poll(() => closed, { timeout: 1_000 }).toBe(true);
+    } finally { server.close(); }
+  });
+
+  it("is not cut off while events still come, however long it takes", async () => {
+    vi.useFakeTimers();
+    async function* slow() {
+      for (let i = 0; i < 5; i++) {
+        await new Promise((r) => setTimeout(r, 60_000));
+        yield i;
+      }
+    }
+    const got: number[] = [];
+    const done = (async () => { for await (const x of withSilenceLimit(slow(), 90_000)) got.push(x); })();
+    await vi.advanceTimersByTimeAsync(300_000);
+    await done;
+    expect(got).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("changing a test that was there before", () => {
+  const git = (...a: string[]) => spawnSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...a], { cwd: dir });
+  const file = () => path.join(dir, "test", "a.test.ts");
+  const edit = async (old_string: string, new_string: string, f = file()) => (await respond([["Edit", { file_path: f, old_string, new_string }]]))[0];
+  beforeEach(() => {
+    fs.mkdirSync(path.join(dir, "test"));
+    fs.writeFileSync(file(), 'import { a } from "a";\nit("works", () => {\n  expect(a(0)).toBe("empty");\n});\n');
+    fs.writeFileSync(path.join(dir, "code.ts"), "expect me\n");
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "x");
+  });
+
+  it("is pointed out to the model", async () => {
+    expect(await edit("a(0)", "a(1)")).toMatch(/existing test, such as: expect\(a\(0\)\)/);
+    const [w] = await respond([["Write", { file_path: file(), content: "// gone\n" }]]);
+    expect(w).toMatch(/existing test/);
+  });
+
+  it("is not claimed for additions, imports, other files, or tests from this session", async () => {
+    expect(await edit("});\n", '});\nit("new", () => expect(a(2)).toBe(3));\n')).not.toMatch(/existing test/);
+    expect(await edit("a(2)", "a(4)")).not.toMatch(/existing test/);
+    expect(await edit("{ a }", "{ a, b }")).not.toMatch(/existing test/);
+    expect(await edit("expect me", "x", path.join(dir, "code.ts"))).not.toMatch(/existing test/);
+  });
 });
