@@ -360,7 +360,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.11.0 | Full transcript audit | the audit covers tool output, message order and the system prompt; messages from slash commands are signed |
 | 0.11.1 | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
 | 0.12.0 | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
-| **0.13.0** | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
+| 0.13.0 | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
+| **0.14.0** | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
