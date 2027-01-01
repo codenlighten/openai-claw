@@ -11,7 +11,7 @@ export function buildTaskTool(config) {
         .join("\n");
     return {
         name: "Task",
-        description: `Launch a subagent to handle complex multi-step work in an isolated context. Use for: open-ended research, parallel investigations, or tasks whose tool output would crowd the parent's context. Brief the subagent thoroughly — it sees none of this conversation. Set isolation="worktree" to run the subagent in a temporary git worktree; the returned text will include the diff. Every result has a task id and starts with what claw itself recorded (files edited, commands with their exit codes): trust that over what the subagent says. To build on earlier results, pass their ids in use_results instead of retelling them.\nAvailable subagent types:\n${catalog}`,
+        description: `Launch a subagent to handle complex multi-step work in an isolated context. Use for: open-ended research, parallel investigations, or tasks whose tool output would crowd the parent's context. Brief the subagent thoroughly — it sees none of this conversation. Set isolation="worktree" to run the subagent in a temporary git worktree; the returned text will include the diff. Every result has a task id and starts with what claw itself recorded (files edited with Write or Edit, commands with their exit codes; not what shell commands changed): trust that over what the subagent says. To build on earlier results, pass their ids in use_results instead of retelling them.\nAvailable subagent types:\n${catalog}`,
         needsPermission: false,
         mutates: false,
         parameters: {

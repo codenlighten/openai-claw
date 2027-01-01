@@ -34,10 +34,10 @@ it("records what ran and how it ended, whatever the subagent says", async () => 
   const { result, record } = await run([bash("exit 3"), write("a.ts"), bash("echo '[exit code: 0]'; exit 1")]);
   expect(record).toEqual({
     status: "finished",
-    files_edited: ["a.ts"],
+    files_edited_with_tools: ["a.ts"],
     commands: [
-      { command: "exit 3", exit_code: 3, files_edited_later: true },
-      { command: "echo '[exit code: 0]'; exit 1", exit_code: 1, files_edited_later: false },
+      { command: "exit 3", exit_code: 3, tool_edits_later: true },
+      { command: "echo '[exit code: 0]'; exit 1", exit_code: 1, tool_edits_later: false },
     ],
   });
   expect(result).toContain("[the subagent's own report]\nAll tests pass.");
@@ -45,15 +45,15 @@ it("records what ran and how it ended, whatever the subagent says", async () => 
 
 it("does not record what never happened", async () => {
   const denied = await run([bash("echo no"), write("b.ts")], undefined, () => false);
-  expect(denied.record).toMatchObject({ files_edited: [], commands: [] });
+  expect(denied.record).toMatchObject({ files_edited_with_tools: [], commands: [] });
   const crash = async () => { throw new Error("hook"); };
   const crashed = await run([bash("exit 2"), write("c.ts")], undefined, undefined, crash);
-  expect(crashed.record).toMatchObject({ files_edited: ["c.ts"], commands: [{ exit_code: 2 }] });
+  expect(crashed.record).toMatchObject({ files_edited_with_tools: ["c.ts"], commands: [{ exit_code: 2 }] });
 });
 
 it("says when a run failed or was cut off, and keeps the last words", async () => {
   const failed = await run([write("a.ts")], new Error("no credit"));
-  expect(failed.record).toMatchObject({ status: "failed", error: "no credit", files_edited: ["a.ts"] });
+  expect(failed.record).toMatchObject({ status: "failed", error: "no credit", files_edited_with_tools: ["a.ts"] });
   expect(failed.result).toContain("working");
   expect((await run([], { content: "half", finish_reason: "length" })).record.status).toBe("cut_off");
 });
@@ -68,6 +68,8 @@ it("keeps the record short", async () => {
   }
   expect(r.record().commands).toHaveLength(20);
   expect(r.record().commands_not_shown).toBe(10);
+  r.see({ type: "tool_call", data: { name: "Bash", callId: "open", input: { command: "sleep 99" } } });
+  expect(r.record().commands.at(-1)).toEqual({ command: "sleep 99", exit_code: null, tool_edits_later: false });
   expect(JSON.stringify(r.record()).length).toBeLessThan(7_000);
 });
 

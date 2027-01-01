@@ -170,7 +170,7 @@ Alongside the audit story, claw is a full coding agent — competitive surface w
 - **Interactive UI** — ink-based TUI by default; pass `--no-tui` for the readline REPL fallback. Streaming output, `Ctrl-C` to abort a turn.
 - **Core tools** — `Read`, `Write`, `Edit`, `Bash`, `Grep` (ripgrep), `Glob`, `LS`, `WebFetch`, `WebSearch`, `Task`, `TodoWrite`, plus background-shell `BashOutput` / `KillShell`
 - **Permission system** — `ask` / `acceptEdits` / `bypassPermissions` / `plan` modes; allowlist + denylist via `settings.json`. "Always" / "save" answers scope to the described key (e.g. `Bash(npm:*)`) rather than the bare tool name.
-- **Subagents** — `Task` tool spawns an isolated agent. Built-in `general-purpose` / `explore` plus a frontmatter-driven registry. Optional `isolation: "worktree"` runs the subagent in a temp git worktree and returns a sanitized diff (sensitive paths like `.env`, `*.pem`, `id_rsa` are redacted). Each result starts with a JSON record of what claw saw the subagent do (files edited, commands and exit codes), and a later task can be given earlier results by id.
+- **Subagents** — `Task` tool spawns an isolated agent. Built-in `general-purpose` / `explore` plus a frontmatter-driven registry. Optional `isolation: "worktree"` runs the subagent in a temp git worktree and returns a sanitized diff (sensitive paths like `.env`, `*.pem`, `id_rsa` are redacted). Each result starts with a JSON record of what claw saw the subagent do (files edited with its edit tools, commands and exit codes), and a later task can be given earlier results by id.
 - **Plan mode** — read-only investigation, no mutations until approved
 - **Hooks** — `PreToolUse` / `PostToolUse` / `UserPromptSubmit` / `Stop` / `SessionStart` / `SessionEnd` / `PreCompact` / `SubagentStop` shell hooks (exit 2 = block). Tool hooks also see what subagents do; `cwd` in the payload says where
 - **Project trust gate** — before a repo can run commands through `.claw/`, instruct the model through `CLAUDE.md`, `CLAW.md`, agents or skills, send notifications, redirect your API key or loosen permissions, claw lists what it asks for. Your answer is remembered for exactly that content: when it changes, claw asks again and shows what is new. `claw trust` reviews a project without starting a session, `--yes` approves it from a script, `--revoke` forgets it.
@@ -365,7 +365,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.13.0 | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
 | 0.14.0 | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
 | 0.15.0 | Long tasks | brief connection losses no longer end a task; runaway and silent replies are stopped and repeated; edits apply in order; 200 turns instead of 50 |
-| **0.16.0** | No surprises | a cost limit that counts every model call; claw names the existing tests a run changed; compaction keeps which commands were run |
+| 0.16.0 | No surprises | a cost limit that counts every model call; claw names the existing tests a run changed; compaction keeps which commands were run |
+| **0.17.0** | Evidence | claw sends the model back once to existing tests it changed (on one task: 0 of 30 runs broke a test with it, 7 of 30 without); subagent results carry a record claw made itself and can be handed on by id; slow connections get more time |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 

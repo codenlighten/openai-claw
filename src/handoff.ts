@@ -10,9 +10,10 @@ const MAX_INJECTED_CHARS = 30_000;
 export interface RunRecord {
   status: "finished" | "cut_off" | "failed";
   error?: string;
-  files_edited: string[];
+  /** With Write and Edit. What a shell command changed is not known. */
+  files_edited_with_tools: string[];
   /** The most recent ones. `exit_code` is null when claw did not see the command end. */
-  commands: { command: string; exit_code: number | null; files_edited_later: boolean }[];
+  commands: { command: string; exit_code: number | null; tool_edits_later: boolean }[];
   commands_not_shown?: number;
 }
 
@@ -54,13 +55,16 @@ export class RunRecorder {
   }
 
   record(): RunRecord {
-    const shown = this.commands.slice(-MAX_COMMANDS);
-    const hidden = this.commands.length - shown.length;
+    // Still running when the subagent stopped.
+    const open = [...this.calls.values()].filter((c) => c.command !== undefined).map((c) => ({ command: c.command!.slice(0, 200), exit: null, at: this.clock }));
+    const all = [...this.commands, ...open];
+    const shown = all.slice(-MAX_COMMANDS);
+    const hidden = all.length - shown.length;
     return {
       status: this.status,
       ...(this.error ? { error: this.error } : {}),
-      files_edited: [...this.files.keys()].slice(0, MAX_FILES),
-      commands: shown.map((c) => ({ command: c.command, exit_code: c.exit, files_edited_later: this.lastEdit > c.at })),
+      files_edited_with_tools: [...this.files.keys()].slice(0, MAX_FILES),
+      commands: shown.map((c) => ({ command: c.command, exit_code: c.exit, tool_edits_later: this.lastEdit > c.at })),
       ...(hidden ? { commands_not_shown: hidden } : {}),
     };
   }
