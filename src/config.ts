@@ -34,6 +34,8 @@ export interface ClawConfig {
   memoryDir: string;
   maxTurns: number;
   maxToolResultChars: number;
+  /** Send the model back once when it changed existing tests. On unless false. */
+  checkChangedTests?: boolean;
   /** Stop before a model call once this much was spent since claw started. */
   maxCostUSD?: number;
   /** The user's own model prices, before the built-in table: see cost.ts. */
@@ -134,6 +136,7 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
     sandbox: userSettings.sandbox === true,
     maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
     maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
+    checkChangedTests: userSettings.checkChangedTests !== false,
     maxCostUSD: costLimit(userSettings.maxCostUSD, projectSettings.maxCostUSD),
     // From the user only. A project could call an expensive model free.
     prices: ownPrices(userSettings.prices),

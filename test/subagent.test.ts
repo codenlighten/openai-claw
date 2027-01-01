@@ -189,7 +189,7 @@ describe("abort propagation into subagents", () => {
         if (event === "SubagentStop") throw new Error("must not lose the result");
         return [{ exitCode: 2, stdout: "", stderr: "no", blocked: true }];
       });
-      expect(result).toBe("finished");
+      expect(result).toBe('[recorded by claw] {"status":"finished","files_edited_with_tools":[],"commands":[]}\n\n[the subagent\'s own report]\nfinished');
       expect(seen).toEqual([["PreToolUse", "Write", dir], ["SubagentStop", "finished", dir]]);
       expect(fs.existsSync(target)).toBe(false);
     } finally {

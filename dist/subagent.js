@@ -6,10 +6,11 @@ import { getSubagentTools, getAllTools } from "./tools/index.js";
 import { createSubagentTodoTool } from "./tools/todo.js";
 import { findSubagent } from "./subagents/index.js";
 import { isSecretFile } from "./secrets.js";
+import { RunRecorder, renderResult } from "./handoff.js";
 /**
  * Spawn a subagent. Subagents have their own conversation but share the parent's
- * config + permission manager. Their result is a single text string returned to
- * the parent's Task tool call.
+ * config + permission manager. Their result is one string for the parent's Task
+ * call: what claw recorded (see handoff.ts), the subagent's text, and any diff.
  */
 export async function runSubagent(config, permissionCheck, req, onStatus, abortSignal, 
 /** The parent's hooks. A guard that only watched the parent could be avoided by delegating. */
@@ -80,17 +81,17 @@ runHook) {
     // Without the signal a subagent runs to its own turn limit no matter what
     // the caller does: Ctrl-C, or an eval's per-case timeout, could not stop a
     // Task once it had been dispatched.
+    const recorder = new RunRecorder(runConfig.workdir);
     await agent.run((evt) => {
+        recorder.see(evt);
         if (evt.type === "text")
             result = evt.data;
-        if (evt.type === "error") {
-            result = `Subagent error: ${evt.data}`;
-        }
     }, abortSignal);
     try {
         await runHook?.("SubagentStop", { subagent_type: kind, description: req.description, result, cwd: runConfig.workdir });
     }
     catch { } // its work is done; a failing hook must not lose it
+    result = renderResult(recorder.record(), result);
     if (worktreePath) {
         const rawDiff = collectWorktreeDiff(worktreePath, baseCommit);
         const commits = countCommitsSince(worktreePath, baseCommit);
@@ -115,7 +116,7 @@ runHook) {
             result = `${result}\n\n${banner}${redactNote}\n\n--- BEGIN DIFF ---\n${shown}${truncNote}\n--- END DIFF ---`;
         }
     }
-    return result || "(subagent returned no output)";
+    return result;
 }
 // File patterns that should never round-trip through the parent agent's
 // conversation (and from there, potentially into model providers/logs).

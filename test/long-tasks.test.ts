@@ -26,7 +26,7 @@ const cfg = (extra: object = {}) =>
   ({
     workdir: dir, homeDir: dir, projectDir: dir, memoryDir: path.join(dir, "m"), model: "test", apiKey: "x", models: {},
     allowedTools: [], deniedTools: [], contextWindow: 1e6, compactThreshold: 1, permissionMode: "bypassPermissions",
-    maxTurns: 5, maxToolResultChars: 50_000, ...extra,
+    maxTurns: 5, maxToolResultChars: 50_000, checkChangedTests: false, ...extra,
   }) as any;
 
 /** Runs one response holding these tool calls, and returns the tool messages. */

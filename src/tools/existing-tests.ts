@@ -90,19 +90,22 @@ function sameAsCommitted(file: string, id: string): boolean {
   }
 }
 
-/** Lines of `before` that are missing from `after`. */
-function missing(before: string, after: string): { count: number; first: string } {
+/** Lines of `before` that are missing from `after`, a repeated line as often as it is missing. */
+function missing(before: string, after: string): string[] {
   const now = countLines(after);
-  let count = 0;
-  let first = "";
+  const out: string[] = [];
   for (const [line, n] of countLines(before)) {
-    const lost = n - (now.get(line) ?? 0);
-    if (lost > 0) {
-      count += lost;
-      first ||= line;
-    }
+    for (let lost = n - (now.get(line) ?? 0); lost > 0; lost--) out.push(line);
   }
-  return { count, first };
+  return out;
+}
+
+interface ChangedTest {
+  file: string;
+  /** What is left of it. */
+  state: "changed" | "deleted" | "replaced";
+  /** Original lines that are gone. */
+  lost: string[];
 }
 
 /**
@@ -118,7 +121,9 @@ export class TestSnapshot {
     /** Tests git has, by path: the id of the committed text. */
     private committed: Map<string, string>,
     /** Tests that differed from the commit already: their text. */
-    private own: Map<string, string>
+    private own: Map<string, string>,
+    /** Tests whose text was not kept: too large, or unreadable. */
+    private unread: Set<string>
   ) {}
 
   /** Undefined outside a git repository. */
@@ -136,33 +141,36 @@ export class TestSnapshot {
       }
       const committed = new Map<string, string>();
       const own = new Map<string, string>();
+      const unread = new Set<string>();
       const files = [...new Set(list.split("\0"))].filter((file) => TEST_FILE.test(file));
       const look = async (file: string) => {
         const full = path.join(workdir, file);
         const s = stat(full);
-        if (!s?.isFile() || s.size > MAX_TEST_BYTES) return;
-        const data = await fs.promises.readFile(full);
+        if (!s?.isFile()) return;
+        const data = s.size <= MAX_TEST_BYTES ? await fs.promises.readFile(full).catch(() => undefined) : undefined;
+        if (!data) return void unread.add(file);
         const id = ids.get(file);
         if (id && blobId(data, id.length) === id) committed.set(file, id);
         else own.set(file, data.toString("utf8"));
       };
-      for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map((f) => look(f).catch(() => {})));
-      return new TestSnapshot(workdir, startedAt, committed, own);
+      for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(look));
+      return new TestSnapshot(workdir, startedAt, committed, own, unread);
     } catch {
       return undefined;
     }
   }
 
-  /** What to tell the user, or undefined when every test still says what it said. */
-  async report(): Promise<string | undefined> {
-    const files = [...new Set([...this.committed.keys(), ...this.own.keys()])].filter((file) => {
+  /** The tests that no longer say what they said. */
+  async compare(): Promise<{ changed: ChangedTest[]; unchecked: number }> {
+    const touched = (file: string) => {
       const s = stat(path.join(this.workdir, file));
       return !s || s.ctimeMs >= this.startedAt;
-    });
-    const found: string[] = [];
+    };
+    const files = [...this.committed.keys(), ...this.own.keys()].filter(touched);
+    const changed: ChangedTest[] = [];
     let added: Map<string, string> | undefined;
     const deadline = Date.now() + MAX_REPORT_MS;
-    let unchecked = 0;
+    let unchecked = [...this.unread].filter(touched).length;
     for (const file of files.sort()) {
       if (Date.now() > deadline) {
         unchecked++;
@@ -174,38 +182,74 @@ export class TestSnapshot {
       try {
         before = this.own.get(file) ?? (await git(this.workdir, "cat-file", "blob", id!));
       } catch {
+        unchecked++;
         continue;
       }
-      if (countLines(before).size === 0) continue;
+      const all = missing(before, "");
+      if (all.length === 0) continue;
       const full = path.join(this.workdir, file);
       let after = readTest(full);
       if (after === undefined) {
         if (stat(full)) {
-          found.push(`${file} (replaced by something that cannot be compared)`);
+          changed.push({ file, state: "replaced", lost: all });
           continue;
         }
         // Moved, perhaps with changes? Then the file most like it is the one to compare.
         added ??= await this.addedTests();
-        const total = missing(before, "").count;
-        let best = total / 2;
+        let best = all.length / 2;
         for (const text of added.values()) {
-          const n = missing(before, text).count;
+          const n = missing(before, text).length;
           if (n < best) [best, after] = [n, text];
         }
         if (after === undefined) {
-          found.push(`${file} (deleted)`);
+          changed.push({ file, state: "deleted", lost: all });
           continue;
         }
       }
-      const { count, first } = missing(before, after);
-      if (count > 0) found.push(`${file} (${count} line${count > 1 ? "s" : ""}, such as: \`${first.slice(0, 120).replace(/`/g, "'")}\`)`);
+      const lost = missing(before, after);
+      if (lost.length > 0) changed.push({ file, state: "changed", lost });
     }
-    const rest = unchecked ? `\n  - not checked, it took too long: ${unchecked} file(s)` : "";
-    if (found.length === 0 && !rest) return undefined;
-    if (found.length === 0) return `Could not check whether this run changed existing tests:${rest}`;
-    const shown = found.slice(0, 5).map((f) => `\n  - ${f.replace(/\p{Cc}/gu, " ")}`);
-    const more = found.length > 5 ? `\n  - and ${found.length - 5} more` : "";
+    return { changed, unchecked };
+  }
+
+  /** What to tell the user, or undefined when every test still says what it said. */
+  async report(): Promise<string | undefined> {
+    const { changed, unchecked } = await this.compare();
+    const rest = unchecked ? `\n  - touched, but could not be compared: ${unchecked} file(s)` : "";
+    if (changed.length === 0) return rest ? `Could not check whether this run changed existing tests:${rest}` : undefined;
+    const describe = ({ file, state, lost }: ChangedTest) => {
+      if (state === "deleted") return `${file} (deleted)`;
+      if (state === "replaced") return `${file} (replaced by something that cannot be compared)`;
+      return `${file} (${lost.length} line${lost.length > 1 ? "s" : ""}, such as: \`${lost[0].slice(0, 120).replace(/`/g, "'")}\`)`;
+    };
+    const shown = changed.slice(0, 5).map((c) => `\n  - ${describe(c).replace(/\p{Cc}/gu, " ")}`);
+    const more = changed.length > 5 ? `\n  - and ${changed.length - 5} more` : "";
     return `Tests that were there before this run were changed or removed. Check that this is what you wanted:${shown.join("")}${more}${rest}`;
+  }
+
+  /**
+   * What to ask the model before it finishes, or undefined. It mostly changes a
+   * test along with the code, before any run, so it never learns that the
+   * original fails. Notes at the time of the edit did not help.
+   */
+  async question(): Promise<string | undefined> {
+    const { changed } = await this.compare();
+    if (changed.length === 0) return undefined;
+    const files = changed.slice(0, 5).map(({ file, state, lost }) => {
+      const lines = lost.slice(0, 12).map((l) => `    ${l.slice(0, 300)}`);
+      if (lost.length > 12) lines.push(`    (and ${lost.length - 12} more)`);
+      return `${file}${state === "changed" ? "" : ` (${state})`}, original lines that are gone:\n${lines.join("\n")}`;
+    });
+    if (changed.length > 5) files.push(`and ${changed.length - 5} more file(s)`);
+    return `[Automatic check by claw, not written by the user] Before you finish: you changed or removed tests that were there before you started.
+
+${files.join("\n\n")}
+
+Decide for each one:
+- The user asked for exactly this behavior to change, or the change does not alter what is tested (a rename, a move): keep it.
+- Otherwise put the original lines back, keep the tests you added, and run them. If an original test fails, your code broke something that worked: fix the code, not the test.
+
+Then give your final answer to the user again in full. It must name every behavior that an existing test described and that is different now, if any.`;
   }
 
   private async addedTests(): Promise<Map<string, string>> {

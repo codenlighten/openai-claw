@@ -162,6 +162,7 @@ async function main() {
     }
     if (promptArg && promptArg.length > 0) {
         let sawError = false;
+        let messageEnded = false;
         const { SessionAttestor } = await import("./attest/index.js");
         const attestor = new SessionAttestor(config, {
             resumed: !!argv.continue,
@@ -181,8 +182,13 @@ async function main() {
         agent.pushUser(prepared.content);
         await agent.run((evt) => {
             attestor.onAgentEvent(evt);
-            if (evt.type === "text_delta")
-                process.stdout.write(evt.data);
+            if (evt.type === "text_delta") {
+                // Two messages must not run into each other.
+                process.stdout.write((messageEnded ? "\n\n" : "") + evt.data);
+                messageEnded = false;
+            }
+            if (evt.type === "text")
+                messageEnded = true;
             if (evt.type === "tool_call") {
                 const d = evt.data;
                 process.stderr.write("\n" + chalk.blue(`▸ ${d.preview ?? d.name}`) + "\n");
