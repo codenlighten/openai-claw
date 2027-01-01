@@ -84,16 +84,23 @@ async function main() {
       describe: "Run with permissionMode=bypassPermissions for this session",
     })
     .option("sandbox", { type: "boolean", describe: "Hide credentials and other projects from the commands the model runs (Linux, needs bubblewrap)" })
+    .option("max-cost", { type: "number", describe: "Stop before a model call once this many dollars were spent" })
     .option("tui", { type: "boolean", default: true, describe: "Use the ink TUI (default). --no-tui falls back to readline." })
     .help()
     .parseAsync();
 
+  const maxCost = argv["max-cost"];
+  if (maxCost !== undefined && !(Number.isFinite(maxCost) && maxCost >= 0)) {
+    console.error(chalk.red("--max-cost needs one number of dollars, for example --max-cost 2"));
+    process.exit(1);
+  }
   let config;
   try {
     config = loadConfig({
       ...(argv.model ? { model: argv.model } : {}),
       ...(argv.workdir ? { workdir: argv.workdir } : {}),
       ...(argv.mode ? { permissionMode: argv.mode as any } : {}),
+      ...(maxCost !== undefined ? { maxCostUSD: maxCost } : {}),
       ...(argv.sandbox !== undefined ? { sandbox: argv.sandbox } : {}),
       ...(argv["dangerously-skip-permissions"] ? { permissionMode: "bypassPermissions" as const } : {}),
     });
@@ -331,13 +338,14 @@ async function runPluginCli(args: string[]): Promise<void> {
 }
 
 async function runPrCli(args: string[]): Promise<void> {
+  const cost = args[0]?.startsWith("--max-cost=") ? Number(args.shift()!.split("=")[1] || NaN) : undefined;
   const task = args.join(" ").trim();
-  if (!task) {
-    console.error(chalk.red('usage: claw pr "<task description>"'));
+  if (!task || (cost !== undefined && !(Number.isFinite(cost) && cost >= 0))) {
+    console.error(chalk.red('usage: claw pr [--max-cost=<dollars>] "<task description>"'));
     process.exit(2);
   }
   const { runAutoPr } = await import("./autopr/index.js");
-  const config = loadConfig();
+  const config = loadConfig(cost !== undefined ? { maxCostUSD: cost } : {});
   const ok = await runAutoPr(config, task);
   process.exit(ok ? 0 : 1);
 }

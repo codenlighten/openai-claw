@@ -187,6 +187,7 @@ Alongside the audit story, claw is a full coding agent — competitive surface w
 - **Notifications** — desktop notifications for long-running tools and session completion
 - **Self-review** — `/review` asks the agent to critique the current branch's diff
 - **Evals** — `npm run eval` runs 16 scenario-based regression cases against the agent in sandboxed repos (real model calls, so it costs money); add `-- --sandbox` to run their commands in the sandbox
+- **Spending limit** — `--max-cost 2`, `/budget 2`, or `"maxCostUSD": 2` in `settings.json` stops claw before the next model call once that many dollars were spent since it started. Subagents, summaries, the search index and repeated replies count too. Calls already running are finished, so the total can end a little higher. Prices come from a built-in table; for other models add `"prices": {"name": {"inputUSDPerMtok": 1, "outputUSDPerMtok": 4}}` to `~/.openai-claw/settings.json`. A project's settings can lower your limit, not raise it. Paid search providers and MCP servers are not counted
 - **Changed tests** — when a run changed or removed tests that were there before, in a git repository, claw names them at the end, whatever the model says about it; `claw pr` puts them in the pull request
 - **Shell escape** — prefix any input with `!` to run it directly in the shell
 - **One-shot mode** — `claw -p "your prompt"` runs once and prints the answer

@@ -1,4 +1,5 @@
-import type { ChatMessage } from "../client.js";
+import { resolveModel, type ChatMessage } from "../client.js";
+import { checkCostLimit, recordEstimate, recordUsage } from "../cost.js";
 import type { AgentClient } from "../agent.js";
 import type { ClawConfig } from "../config.js";
 
@@ -24,6 +25,8 @@ export function estimateTokens(messages: ChatMessage[]): number {
 }
 
 const KEEP_TAIL = 8;
+/** Of a call's arguments in the summary input: a command or path, not a whole file. */
+const CALL_CHARS = 300;
 const SUMMARY_OPEN = "<conversation-summary>";
 
 /**
@@ -123,8 +126,12 @@ export async function compactIfNeeded(
         body = m.content
           .map((p) => (p.type === "text" ? p.text : "[image]"))
           .join(" ");
-      } else body = "(tool call)";
-      return `[${tag}] ${body.slice(0, perMsgCap)}`;
+      }
+      // Without the command or path, the results below it say little, and the
+      // model goes and runs the same things again.
+      const calls = (m.tool_calls ?? []).map((c) => `(call) ${c.function.name} ${c.function.arguments.slice(0, CALL_CHARS)}`);
+      const from = m.role === "tool" && m.name ? ` ${m.name}` : "";
+      return [`[${tag}${from}] ${body.slice(0, perMsgCap)}`, ...calls].join("\n");
     })
     .join("\n\n");
 
@@ -132,14 +139,18 @@ export async function compactIfNeeded(
     {
       role: "system",
       content:
-        "You compress conversation transcripts into a dense recap so the next turn can continue without losing context. Capture: user intent, decisions made, files touched, blockers, and what's next. No conversational filler.",
+        "You compress conversation transcripts into a dense recap so the next turn can continue without losing context. Capture: user intent, decisions made, files touched, commands run and files read with what they showed, blockers, and what's next. No conversational filler.",
     },
     { role: "user", content: `Summarize:\n\n${transcript}` },
   ];
 
   // Summarization is a full model call. Without the signal, Ctrl-C during a
   // compaction waits for it to finish before anything notices.
+  const model = resolveModel(config);
+  checkCostLimit(config, model);
   const res = await client.complete(summaryReq, [], { abortSignal });
+  if (res.usage) recordUsage(config, model, res.usage, { role: "compaction" });
+  else recordEstimate(config, model, transcript.length, res.content?.length ?? 0, "compaction");
   // No summary, or half of one, must not replace the history it stands for.
   if (!res.content?.trim() || res.finish_reason !== "stop") {
     throw new Error("the model returned no complete summary; the conversation was left as it is");

@@ -1,6 +1,7 @@
 import { listSessions, loadSession } from "../session.js";
 import { listMemories, writeMemory } from "../memory/index.js";
-import { OpenAIClient, type ChatMessage } from "../client.js";
+import { recordEstimate, recordUsage } from "../cost.js";
+import { OpenAIClient, resolveModel, type ChatMessage } from "../client.js";
 import type { ClawConfig } from "../config.js";
 
 export interface ReviewProposal {
@@ -130,6 +131,9 @@ Return JSON.`,
 
   const client = new OpenAIClient(config);
   const res = await client.complete([sys, usr], [], { modelRole: "reasoning" });
+  const model = resolveModel(config, "reasoning");
+  if (res.usage) recordUsage(config, model, res.usage, { role: "self-review" });
+  else recordEstimate(config, model, JSON.stringify([sys, usr]).length, res.content?.length ?? 0, "self-review");
   const raw = res.content ?? "";
 
   let proposals: ReviewProposal[] = [];

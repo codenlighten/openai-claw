@@ -1,3 +1,4 @@
+import type { Spend } from "../cost.js";
 import { projectInstructions } from "../project-items.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -254,7 +255,7 @@ export function checkExpectations(
   return failures;
 }
 
-async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
+async function runOne(c: EvalCase, useSandbox: boolean, budget: { spend: Spend; maxCostUSD?: number }): Promise<EvalResult> {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `claw-eval-${c.id}-`));
   const homes: string[] = [];
   const failures: string[] = [];
@@ -264,6 +265,7 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
   const warnings: string[] = [];
   let compactions = 0;
   let turns = 0;
+  const spentBefore = budget.spend.totalUSD;
   const start = Date.now();
   try {
     // Initialize as a git repo so worktree-based agents have something to work with.
@@ -300,6 +302,8 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
     });
     // Set here: the hermetic home above has no settings to turn it on.
     config.sandbox = useSandbox;
+    config.spend = budget.spend;
+    config.maxCostUSD = budget.maxCostUSD;
     // The case wrote this file itself, so there is nobody to ask about it.
     config.projectInstructions = projectInstructions(sandbox)?.text;
     const tools = getAllTools(config);
@@ -360,7 +364,7 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
       )
     );
 
-    return finalize(agent.usage.totalCostUSD, agent.usage.totalTokens);
+    return finalize(agent.usage.totalTokens);
   } catch (e: any) {
     failures.push(`exception: ${e?.message ?? String(e)}`);
     return finalize();
@@ -371,7 +375,7 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
     }
   }
 
-  function finalize(costUSD = 0, totalTokens = 0): EvalResult {
+  function finalize(totalTokens = 0): EvalResult {
     return {
       id: c.id,
       passed: failures.length === 0,
@@ -381,7 +385,7 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
       compactions,
       warnings,
       durationMs: Date.now() - start,
-      costUSD,
+      costUSD: budget.spend.totalUSD - spentBefore,
       totalTokens,
       errors,
       failures,
@@ -399,12 +403,15 @@ async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
 export async function runEvalSuite(
   dir: string,
   onResult?: (result: EvalResult, index: number, total: number) => void,
-  opts: { sandbox?: boolean } = {}
+  opts: { sandbox?: boolean; maxCostUSD?: number } = {}
 ): Promise<EvalReport> {
   const cases = loadEvalCases(dir);
   const results: EvalResult[] = [];
+  // One limit for the whole suite.
+  const budget = { spend: { totalUSD: 0 }, maxCostUSD: opts.maxCostUSD };
   for (const [i, c] of cases.entries()) {
-    const result = await runOne(c, opts.sandbox === true);
+    if (budget.maxCostUSD !== undefined && budget.spend.totalUSD >= budget.maxCostUSD) break;
+    const result = await runOne(c, opts.sandbox === true, budget);
     results.push(result);
     onResult?.(result, i, cases.length);
   }

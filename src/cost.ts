@@ -3,21 +3,23 @@ import path from "node:path";
 import type { ClawConfig } from "./config.js";
 
 /**
- * USD per million tokens. Update as OpenAI changes pricing. The cost tracker
- * falls back to zero if the model isn't in the table; users can override via
- * settings.json (mtokInputUSD/mtokOutputUSD).
+ * USD per million tokens. Update as OpenAI changes pricing. A model that is not
+ * in the table counts as free, and cannot be used with a cost limit; users add
+ * or correct prices with `prices` in their own settings.json.
  */
 export interface ModelPrice {
   inputUSDPerMtok: number;
   outputUSDPerMtok: number;
   /** Cached-prompt-token rate. Omitted → half the input rate. */
   cachedUSDPerMtok?: number;
+  /** A prompt longer than this many tokens bills at double input and 1.5x output. */
+  longPromptTokens?: number;
 }
 
 export const MODEL_PRICES: Record<string, ModelPrice> = {
-  // Above 272K prompt tokens these bill at 2x input and 1.5x output; not modelled.
-  "gpt-6-luna": { inputUSDPerMtok: 0.1, outputUSDPerMtok: 0.5, cachedUSDPerMtok: 0.01 },
-  "gpt-6-sol": { inputUSDPerMtok: 2.0, outputUSDPerMtok: 10.0, cachedUSDPerMtok: 0.2 },
+  "gpt-6-luna": { inputUSDPerMtok: 0.1, outputUSDPerMtok: 0.5, cachedUSDPerMtok: 0.01, longPromptTokens: 272_000 },
+  "gpt-6-sol": { inputUSDPerMtok: 2.0, outputUSDPerMtok: 10.0, cachedUSDPerMtok: 0.2, longPromptTokens: 272_000 },
+  "text-embedding-3-small": { inputUSDPerMtok: 0.02, outputUSDPerMtok: 0 },
   "gpt-4.1-mini": { inputUSDPerMtok: 0.4, outputUSDPerMtok: 1.6, cachedUSDPerMtok: 0.1 },
   // Retired by OpenAI; kept so old cost logs and sessions still price.
   "gpt-5": { inputUSDPerMtok: 1.25, outputUSDPerMtok: 10.0, cachedUSDPerMtok: 0.125 },
@@ -29,17 +31,17 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
 };
 
 /**
- * Exact id first, then the LONGEST matching family prefix. Longest wins because
- * dated ids are supersets of their family: "gpt-5-nano-2025-08-07" starts with
- * both "gpt-5" and "gpt-5-nano", and picking the shorter one prices nano at
- * flagship rates (25x too high).
+ * The user's own price, then the table. "gpt-5-nano-2025-08-07" is gpt-5-nano,
+ * but only a date may follow the name: "gpt-5.5" and "gpt-5-codex" are other
+ * models with other prices.
  */
-export function priceFor(model: string): ModelPrice | undefined {
-  if (MODEL_PRICES[model]) return MODEL_PRICES[model];
-  const keys = Object.keys(MODEL_PRICES)
-    .filter((key) => model.startsWith(key + "-") || model.startsWith(key))
-    .sort((a, b) => b.length - a.length);
-  return keys.length > 0 ? MODEL_PRICES[keys[0]] : undefined;
+export function priceFor(model: string | undefined, own?: Record<string, ModelPrice>): ModelPrice | undefined {
+  if (!model) return undefined;
+  const family = model.replace(/-(\d{4}-\d{2}-\d{2}|latest)$/, "");
+  for (const table of [own ?? {}, MODEL_PRICES]) {
+    for (const name of [model, family]) if (Object.hasOwn(table, name)) return table[name];
+  }
+  return undefined;
 }
 
 /**
@@ -51,16 +53,18 @@ export function computeCostUSD(
   model: string,
   promptTokens: number,
   completionTokens: number,
-  cachedTokens = 0
+  cachedTokens = 0,
+  own?: Record<string, ModelPrice>
 ): number {
-  const p = priceFor(model);
+  const p = priceFor(model, own);
   if (!p) return 0;
+  const long = p.longPromptTokens !== undefined && promptTokens > p.longPromptTokens;
+  const [inputFactor, outputFactor] = long ? [2, 1.5] : [1, 1];
   const uncached = Math.max(0, promptTokens - cachedTokens);
   const cachedRate = p.cachedUSDPerMtok ?? p.inputUSDPerMtok * 0.5;
   return (
-    (uncached / 1_000_000) * p.inputUSDPerMtok +
-    (cachedTokens / 1_000_000) * cachedRate +
-    (completionTokens / 1_000_000) * p.outputUSDPerMtok
+    ((uncached / 1_000_000) * p.inputUSDPerMtok + (cachedTokens / 1_000_000) * cachedRate) * inputFactor +
+    (completionTokens / 1_000_000) * p.outputUSDPerMtok * outputFactor
   );
 }
 
@@ -72,6 +76,54 @@ export interface CostLogEntry {
   cached_tokens: number;
   completion_tokens: number;
   costUSD: number;
+  /** The reply was lost or came without token counts: these are guesses. */
+  estimated?: boolean;
+}
+
+/** What this claw process has spent so far. Shared by everything that gets a copy of the config. */
+export interface Spend {
+  totalUSD: number;
+}
+
+export const spendOf = (config: ClawConfig): Spend => (config.spend ??= { totalUSD: 0 });
+
+/**
+ * Count one model call. Every paid call must end up here: a cost limit is worth
+ * no more than the calls it knows about.
+ */
+export function recordUsage(
+  config: ClawConfig,
+  model: string,
+  usage: { prompt_tokens: number; completion_tokens: number; cached_tokens?: number },
+  extra: { role?: string; estimated?: boolean } = {}
+): number {
+  const { prompt_tokens, completion_tokens, cached_tokens = 0 } = usage;
+  const costUSD = computeCostUSD(model, prompt_tokens, completion_tokens, cached_tokens, config.prices);
+  spendOf(config).totalUSD += costUSD;
+  appendCostLog(config, { model, ...extra, prompt_tokens, cached_tokens, completion_tokens, costUSD });
+  return costUSD;
+}
+
+/** For a reply that never reported its tokens. About 4 characters make one. */
+export function recordEstimate(config: ClawConfig, model: string, sentChars: number, receivedChars: number, role?: string): number {
+  const usage = { prompt_tokens: Math.ceil(sentChars / 4), completion_tokens: Math.ceil(receivedChars / 4) };
+  return recordUsage(config, model, usage, { role, estimated: true });
+}
+
+export const usd = (n: number): string => `$${n.toFixed(n < 1 ? 4 : 2)}`;
+
+/** Throws when no further call may be made. Call it before every paid call. */
+export function checkCostLimit(config: ClawConfig, model: string): void {
+  const limit = config.maxCostUSD;
+  if (limit === undefined) return;
+  if (!priceFor(model, config.prices)) {
+    throw new Error(`the cost limit cannot be kept: claw knows no price for ${model}. Add it under "prices" in ~/.openai-claw/settings.json.`);
+  }
+  const spent = spendOf(config).totalUSD;
+  // Ten times $0.20 is a hair less than $2.
+  if (spent >= limit - 1e-9) {
+    throw new Error(`cost limit reached: ${usd(spent)} spent, the limit is ${usd(limit)}. Raise it with /budget, --max-cost or maxCostUSD in settings.json.`);
+  }
 }
 
 function costLogFile(config: ClawConfig): string {
