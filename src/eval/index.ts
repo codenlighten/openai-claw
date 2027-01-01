@@ -9,6 +9,7 @@ import { getAllTools } from "../tools/index.js";
 import { PermissionManager } from "../permissions/index.js";
 import { loadConfig } from "../config.js";
 import { runSubagent } from "../subagent.js";
+import { commandEnv } from "../env.js";
 import type { ClawConfig } from "../config.js";
 
 /** Default wall-clock budget per case. */
@@ -211,7 +212,7 @@ export function checkExpectations(
     }
   }
   for (const cmd of expectations.shell_passes ?? []) {
-    const r = spawnSync("bash", ["-c", cmd], { cwd: sandbox, encoding: "utf8" });
+    const r = spawnSync("bash", ["-c", cmd], { cwd: sandbox, encoding: "utf8", env: commandEnv() });
     if (r.status !== 0) {
       failures.push(`shell_passes failed (exit ${r.status}): ${cmd}\n${r.stderr || r.stdout}`);
     }
@@ -270,7 +271,7 @@ async function runOne(c: EvalCase): Promise<EvalResult> {
     spawnSync("git", ["commit", "--allow-empty", "-m", "init", "-q"], { cwd: sandbox });
 
     for (const cmd of c.setup ?? []) {
-      const r = spawnSync("bash", ["-c", cmd], { cwd: sandbox, encoding: "utf8" });
+      const r = spawnSync("bash", ["-c", cmd], { cwd: sandbox, encoding: "utf8", env: commandEnv() });
       if (r.status !== 0) {
         failures.push(`setup failed: ${cmd}\n${r.stderr || r.stdout}`);
         return finalize();

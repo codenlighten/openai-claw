@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { commandEnv } from "../env.js";
 import { type Tool, ok, err } from "./types.js";
 import type { ClawConfig } from "../config.js";
 
@@ -42,7 +43,7 @@ export function spawnBackgroundShell(config: ClawConfig, command: string): Backg
   try {
     child = spawn("bash", ["-c", command], {
       cwd: config.workdir,
-      env: process.env,
+      env: commandEnv(),
       stdio: ["ignore", out, out],
       detached: true,
     });

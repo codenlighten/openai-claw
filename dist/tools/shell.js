@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { commandEnv } from "../env.js";
 import { ok, err } from "./types.js";
 const shells = new Map();
 function shellsDir(config) {
@@ -23,7 +24,7 @@ export function spawnBackgroundShell(config, command) {
     try {
         child = spawn("bash", ["-c", command], {
             cwd: config.workdir,
-            env: process.env,
+            env: commandEnv(),
             stdio: ["ignore", out, out],
             detached: true,
         });

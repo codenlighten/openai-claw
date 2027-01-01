@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { type Tool, ok, err } from "./types.js";
+import { commandEnv } from "../env.js";
 import { spawnBackgroundShell } from "./shell.js";
 
 const DEFAULT_TIMEOUT = 120_000;
@@ -39,7 +40,7 @@ export const bashTool: Tool<{
     return new Promise((resolve) => {
       const child = spawn("bash", ["-c", input.command], {
         cwd,
-        env: process.env,
+        env: commandEnv(),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";

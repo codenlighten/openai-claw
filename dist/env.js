@@ -27,6 +27,27 @@ const PROJECT_ENV_ALLOWED = new Set([
     "OPENAI_CLAW_SEARCH_PROVIDER",
     "TAVILY_API_KEY",
 ]);
+/** claw's own credentials, wherever they came from. */
+const OWN_KEYS = ["OPENAI_API_KEY", "TAVILY_API_KEY"];
+/** Names that .env files added. They configure claw and were not in the user's shell. */
+const loadedNames = new Set();
+/**
+ * The environment for a command the model or a project asked for. Without this
+ * an approved `env` showed the model the user's API key, and every test run
+ * and install script could read it.
+ *
+ * Other variables of the shell stay: `gh`, `aws` and the like need theirs.
+ * OPENAI_CLAW_ENV_PASSTHROUGH (comma-separated names) gives back what a
+ * command really needs.
+ */
+export function commandEnv() {
+    const env = { ...process.env };
+    const wanted = new Set((env.OPENAI_CLAW_ENV_PASSTHROUGH ?? "").split(",").map((s) => s.trim()));
+    for (const name of [...OWN_KEYS, ...loadedNames])
+        if (!wanted.has(name))
+            delete env[name];
+    return env;
+}
 let heldBaseURL = null;
 /** The OPENAI_BASE_URL a project's own .env asks for, if one was held back. */
 export function heldProjectBaseURL(workdir) {
@@ -43,6 +64,7 @@ export function loadEnvFiles() {
         userHomeEnv,
     ];
     heldBaseURL = null;
+    const before = new Set(Object.keys(process.env));
     const loaded = [];
     for (const file of candidates) {
         if (!fs.existsSync(file))
@@ -69,6 +91,9 @@ export function loadEnvFiles() {
             loaded.push(file);
         }
     }
+    for (const name of Object.keys(process.env))
+        if (!before.has(name))
+            loadedNames.add(name);
     return loaded;
 }
 //# sourceMappingURL=env.js.map
