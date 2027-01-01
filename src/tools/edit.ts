@@ -14,13 +14,15 @@ export const editTool: Tool<{
     "Perform an exact string replacement in a file. old_string must be unique unless replace_all is true. Preserve exact indentation. For renames or sweeping changes, use replace_all.",
   needsPermission: true,
   mutates: true,
+  ordered: true,
+  mayBeEmpty: ["new_string"],
   paths: (input) => [{ path: input.file_path, write: true }],
   parameters: {
     type: "object",
     properties: {
       file_path: { type: "string", description: "Absolute path to the file to modify" },
       old_string: { type: "string", description: "Exact text to replace" },
-      new_string: { type: "string", description: "Replacement text (must differ from old_string)" },
+      new_string: { type: "string", description: "Replacement text (must differ from old_string; empty deletes it)" },
       replace_all: {
         type: "boolean",
         description: "Replace all occurrences instead of requiring uniqueness (default false)",

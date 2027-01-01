@@ -96,6 +96,8 @@ export class FriendlyApiError extends Error {
         this.name = "FriendlyApiError";
     }
 }
+/** Connection failures that may pass. Others, like an expired certificate, do not. */
+const TRANSIENT = /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EPIPE|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_(SOCKET|\w+_TIMEOUT))$/;
 function classifyError(e) {
     const status = e?.status ?? e?.response?.status;
     const code = e?.code;
@@ -122,16 +124,24 @@ function classifyError(e) {
     if (code === "server_error" || code === "rate_limit_exceeded") {
         return new FriendlyApiError(`OpenAI error (${code}). ${msg}`, true);
     }
-    if (code === "ECONNRESET" || code === "ENOTFOUND" || code === "ETIMEDOUT" || code === "EAI_AGAIN") {
-        return new FriendlyApiError(`Network error (${code}). Check your connection.`, true);
-    }
-    if (e?.name === "AbortError" || msg.includes("aborted")) {
+    if (e?.name === "AbortError" || e instanceof OpenAI.APIUserAbortError || msg.includes("aborted")) {
         return new FriendlyApiError("Request aborted.", false);
     }
+    // The SDK reports a lost connection as "Connection error." and keeps the code
+    // in the cause; one lost while reading has only a message. A long task must
+    // not end because the network was away for a moment.
+    const cause = [code, e?.cause?.code, e?.cause?.cause?.code].find((c) => typeof c === "string");
+    if (cause ? TRANSIENT.test(cause) : e instanceof OpenAI.APIConnectionError || /^(terminated|premature close|fetch failed)$/i.test(msg)) {
+        return new FriendlyApiError(`Network error (${cause ?? msg}). Check your connection.`, true);
+    }
+    // A bad certificate, say: waiting does not help, and the code says what it is.
+    if (cause && e instanceof OpenAI.APIConnectionError)
+        return new FriendlyApiError(`${msg} (${cause})`, false);
     return new FriendlyApiError(msg, false);
 }
 async function withRetry(fn, opts = {}) {
-    const maxAttempts = opts.maxAttempts ?? 4;
+    // Waits about 25 seconds in all, besides the SDK's own two quick retries.
+    const maxAttempts = opts.maxAttempts ?? 6;
     const baseDelay = opts.baseDelayMs ?? 750;
     let lastErr;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -145,7 +155,19 @@ async function withRetry(fn, opts = {}) {
                 throw friendly;
             const jitter = Math.random() * 200;
             const delay = baseDelay * Math.pow(2, attempt - 1) + jitter;
-            await new Promise((r) => setTimeout(r, delay));
+            await new Promise((r) => {
+                if (opts.signal?.aborted)
+                    return r();
+                const timer = setTimeout(done, delay);
+                function done() {
+                    clearTimeout(timer);
+                    opts.signal?.removeEventListener("abort", done);
+                    r();
+                }
+                opts.signal?.addEventListener("abort", done);
+            });
+            if (opts.signal?.aborted)
+                throw new FriendlyApiError("Request aborted.", false);
         }
     }
     throw lastErr ?? new FriendlyApiError("unknown error", false);
@@ -203,7 +225,7 @@ export class OpenAIClient {
         if (opts.stream) {
             return this.completeStreaming(body, opts);
         }
-        const response = await withRetry(() => this.client.chat.completions.create(body, { signal: opts.abortSignal }));
+        const response = await withRetry(() => this.client.chat.completions.create(body, { signal: opts.abortSignal }), { signal: opts.abortSignal });
         const choice = response.choices[0];
         return {
             content: choice.message.content ?? null,
@@ -265,7 +287,7 @@ export class OpenAIClient {
                 const known = classifyError(e);
                 throw shown ? new FriendlyApiError(known.message, false) : known;
             }
-        });
+        }, { signal: opts.abortSignal });
     }
     async completeStreaming(body, opts) {
         body.stream = true;

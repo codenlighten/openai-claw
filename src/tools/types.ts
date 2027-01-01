@@ -64,6 +64,10 @@ export interface Tool<TInput = any> {
   needsPermission: boolean;
   // True = mutates state (file writes, bash, etc).
   mutates: boolean;
+  /** Changes files at once: calls before it in a response finish first, calls after it wait. */
+  ordered?: boolean;
+  /** Required text that may be "": an empty file, or a replacement that deletes. */
+  mayBeEmpty?: string[];
   run(input: TInput, ctx: ToolContext): Promise<ToolResult>;
   /** What the call would read or write. Omit for tools that take no paths. */
   paths?(input: TInput): PathTarget[];

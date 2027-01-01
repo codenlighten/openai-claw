@@ -144,7 +144,7 @@ export function checkExpectations(sandbox, expectations = {}, obs, allowErrors =
     }
     return failures;
 }
-async function runOne(c) {
+async function runOne(c, useSandbox) {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `claw-eval-${c.id}-`));
     const homes = [];
     const failures = [];
@@ -185,6 +185,8 @@ async function runOne(c) {
             ...(c.compactThreshold !== undefined ? { compactThreshold: c.compactThreshold } : {}),
             ...(c.maxTokens !== undefined ? { maxTokens: c.maxTokens } : {}),
         });
+        // Set here: the hermetic home above has no settings to turn it on.
+        config.sandbox = useSandbox;
         // The case wrote this file itself, so there is nobody to ask about it.
         config.projectInstructions = projectInstructions(sandbox)?.text;
         const tools = getAllTools(config);
@@ -283,11 +285,11 @@ async function runOne(c) {
  * money: printing only at the end means an interrupted run shows nothing at all
  * for work already paid for.
  */
-export async function runEvalSuite(dir, onResult) {
+export async function runEvalSuite(dir, onResult, opts = {}) {
     const cases = loadEvalCases(dir);
     const results = [];
     for (const [i, c] of cases.entries()) {
-        const result = await runOne(c);
+        const result = await runOne(c, opts.sandbox === true);
         results.push(result);
         onResult?.(result, i, cases.length);
     }

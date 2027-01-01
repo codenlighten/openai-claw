@@ -254,7 +254,7 @@ export function checkExpectations(
   return failures;
 }
 
-async function runOne(c: EvalCase): Promise<EvalResult> {
+async function runOne(c: EvalCase, useSandbox: boolean): Promise<EvalResult> {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `claw-eval-${c.id}-`));
   const homes: string[] = [];
   const failures: string[] = [];
@@ -298,6 +298,8 @@ async function runOne(c: EvalCase): Promise<EvalResult> {
       ...(c.compactThreshold !== undefined ? { compactThreshold: c.compactThreshold } : {}),
       ...(c.maxTokens !== undefined ? { maxTokens: c.maxTokens } : {}),
     });
+    // Set here: the hermetic home above has no settings to turn it on.
+    config.sandbox = useSandbox;
     // The case wrote this file itself, so there is nobody to ask about it.
     config.projectInstructions = projectInstructions(sandbox)?.text;
     const tools = getAllTools(config);
@@ -396,12 +398,13 @@ async function runOne(c: EvalCase): Promise<EvalResult> {
  */
 export async function runEvalSuite(
   dir: string,
-  onResult?: (result: EvalResult, index: number, total: number) => void
+  onResult?: (result: EvalResult, index: number, total: number) => void,
+  opts: { sandbox?: boolean } = {}
 ): Promise<EvalReport> {
   const cases = loadEvalCases(dir);
   const results: EvalResult[] = [];
   for (const [i, c] of cases.entries()) {
-    const result = await runOne(c);
+    const result = await runOne(c, opts.sandbox === true);
     results.push(result);
     onResult?.(result, i, cases.length);
   }
