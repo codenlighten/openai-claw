@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { heldProjectBaseURL } from "./env.js";
+import type { ModelPrice, Spend } from "./cost.js";
 
 export type ModelRole = "default" | "cheap" | "reasoning";
 
@@ -33,6 +34,12 @@ export interface ClawConfig {
   memoryDir: string;
   maxTurns: number;
   maxToolResultChars: number;
+  /** Stop before a model call once this much was spent since claw started. */
+  maxCostUSD?: number;
+  /** The user's own model prices, before the built-in table: see cost.ts. */
+  prices?: Record<string, ModelPrice>;
+  /** Running total. A copy of the config shares it, so subagents count too. */
+  spend?: Spend;
   /**
    * Whether <workdir>/.claw hooks, agents and skills may be used. Set by
    * resolveProjectTrust; absent means "not yet resolved", which is treated as
@@ -127,6 +134,10 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
     sandbox: userSettings.sandbox === true,
     maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
     maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
+    maxCostUSD: costLimit(userSettings.maxCostUSD, projectSettings.maxCostUSD),
+    // From the user only. A project could call an expensive model free.
+    prices: ownPrices(userSettings.prices),
+    spend: { totalUSD: 0 },
     models: { ...DEFAULTS.models, ...(userSettings.models ?? {}), ...(projectSettings.models ?? {}) },
     workdir,
     homeDir,
@@ -137,6 +148,28 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
   };
   delete merged.models.default; // folded into `model` above
   return merged;
+}
+
+/** A project may lower the user's limit, never raise or remove it. */
+function costLimit(user: unknown, project: unknown): number | undefined {
+  const valid = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  // Ignoring a limit the user meant to set would be the expensive mistake.
+  if (user !== undefined && user !== null && !valid(user)) {
+    throw new Error(`maxCostUSD in ~/.openai-claw/settings.json must be a number of dollars, not ${JSON.stringify(user)}.`);
+  }
+  const limits = [user, project].filter(valid);
+  return limits.length > 0 ? Math.min(...limits) : undefined;
+}
+
+function ownPrices(prices: unknown): Record<string, ModelPrice> | undefined {
+  if (prices === undefined || prices === null) return undefined;
+  const number = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  for (const [model, p] of Object.entries(prices as Record<string, any>)) {
+    if (!number(p?.inputUSDPerMtok) || !number(p?.outputUSDPerMtok) || (p.cachedUSDPerMtok !== undefined && !number(p.cachedUSDPerMtok))) {
+      throw new Error(`prices["${model}"] in ~/.openai-claw/settings.json needs inputUSDPerMtok and outputUSDPerMtok, in dollars.`);
+    }
+  }
+  return prices as Record<string, ModelPrice>;
 }
 
 function apiChoice(value: unknown): ClawConfig["api"] {

@@ -10,7 +10,7 @@ import { listSkills, findSkill } from "../skills/index.js";
 import { setPlanMode } from "../planmode.js";
 import { loadSession, saveSession, listSessions, forkSession, resumedSessionId } from "../session.js";
 import { loadMcpServerSpecs, getMcpDirectory } from "../mcp/index.js";
-import { readCostLog, costByDay, costByModel } from "../cost.js";
+import { usd, readCostLog, costByDay, costByModel } from "../cost.js";
 import { buildIndex, loadIndex, semanticSearch } from "../rag/index.js";
 import { runSelfReview, applyProposal } from "../self-review/index.js";
 import { installPlugin, removePlugin, listInstalled, searchRegistry } from "../plugins/index.js";
@@ -137,7 +137,7 @@ export const builtinCommands = [
     },
     {
         name: "cost",
-        description: "Show token usage and cost. /cost — this session. /cost daily | models — historical.",
+        description: "Show token usage and cost. /cost — this session (cost includes subagents, summaries and the search index). /cost daily | models — historical.",
         run(args, ctx) {
             const arg = args.trim();
             if (!arg) {
@@ -165,6 +165,25 @@ export const builtinCommands = [
                 return;
             }
             console.log(chalk.red("usage: /cost [daily|models]"));
+        },
+    },
+    {
+        name: "budget",
+        description: "Show or set the cost limit for this session. /budget — show. /budget 2.50 | off",
+        run(args, ctx) {
+            const arg = args.trim().replace(/^\$/, "");
+            if (arg === "off")
+                ctx.config.maxCostUSD = undefined;
+            else if (arg) {
+                const n = Number(arg);
+                if (!Number.isFinite(n) || n < 0) {
+                    console.log(chalk.red("usage: /budget [dollars|off]"));
+                    return;
+                }
+                ctx.config.maxCostUSD = n;
+            }
+            const max = ctx.config.maxCostUSD;
+            console.log(`spent: ${usd(ctx.agent.usage.totalCostUSD)}  limit: ${max === undefined ? "none" : usd(max)}`);
         },
     },
     {

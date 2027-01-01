@@ -144,7 +144,7 @@ export function checkExpectations(sandbox, expectations = {}, obs, allowErrors =
     }
     return failures;
 }
-async function runOne(c, useSandbox) {
+async function runOne(c, useSandbox, budget) {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), `claw-eval-${c.id}-`));
     const homes = [];
     const failures = [];
@@ -154,6 +154,7 @@ async function runOne(c, useSandbox) {
     const warnings = [];
     let compactions = 0;
     let turns = 0;
+    const spentBefore = budget.spend.totalUSD;
     const start = Date.now();
     try {
         // Initialize as a git repo so worktree-based agents have something to work with.
@@ -187,6 +188,8 @@ async function runOne(c, useSandbox) {
         });
         // Set here: the hermetic home above has no settings to turn it on.
         config.sandbox = useSandbox;
+        config.spend = budget.spend;
+        config.maxCostUSD = budget.maxCostUSD;
         // The case wrote this file itself, so there is nobody to ask about it.
         config.projectInstructions = projectInstructions(sandbox)?.text;
         const tools = getAllTools(config);
@@ -243,7 +246,7 @@ async function runOne(c, useSandbox) {
             errors,
             before,
         }, c.allow_errors));
-        return finalize(agent.usage.totalCostUSD, agent.usage.totalTokens);
+        return finalize(agent.usage.totalTokens);
     }
     catch (e) {
         failures.push(`exception: ${e?.message ?? String(e)}`);
@@ -261,7 +264,7 @@ async function runOne(c, useSandbox) {
             catch { }
         }
     }
-    function finalize(costUSD = 0, totalTokens = 0) {
+    function finalize(totalTokens = 0) {
         return {
             id: c.id,
             passed: failures.length === 0,
@@ -271,7 +274,7 @@ async function runOne(c, useSandbox) {
             compactions,
             warnings,
             durationMs: Date.now() - start,
-            costUSD,
+            costUSD: budget.spend.totalUSD - spentBefore,
             totalTokens,
             errors,
             failures,
@@ -288,8 +291,12 @@ async function runOne(c, useSandbox) {
 export async function runEvalSuite(dir, onResult, opts = {}) {
     const cases = loadEvalCases(dir);
     const results = [];
+    // One limit for the whole suite.
+    const budget = { spend: { totalUSD: 0 }, maxCostUSD: opts.maxCostUSD };
     for (const [i, c] of cases.entries()) {
-        const result = await runOne(c, opts.sandbox === true);
+        if (budget.maxCostUSD !== undefined && budget.spend.totalUSD >= budget.maxCostUSD)
+            break;
+        const result = await runOne(c, opts.sandbox === true, budget);
         results.push(result);
         onResult?.(result, i, cases.length);
     }

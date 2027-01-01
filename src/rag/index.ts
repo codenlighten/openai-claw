@@ -5,8 +5,14 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import OpenAI from "openai";
 import type { ClawConfig } from "../config.js";
+import { checkCostLimit, recordEstimate, recordUsage } from "../cost.js";
 
 const EMBED_MODEL = "text-embedding-3-small";
+
+function countEmbedding(config: ClawConfig, model: string, usage: { prompt_tokens: number } | undefined, texts: string[]): void {
+  if (usage) recordUsage(config, model, { prompt_tokens: usage.prompt_tokens, completion_tokens: 0 }, { role: "embedding" });
+  else recordEstimate(config, model, texts.join("").length, 0, "embedding");
+}
 /** Bump when the on-disk shape changes; older indexes are treated as absent. */
 const INDEX_VERSION = 4;
 const CHUNK_CHARS = 4000;
@@ -318,10 +324,12 @@ export async function buildIndex(
   const BATCH = 64;
   for (let i = 0; i < pending.length; i += BATCH) {
     const slice = pending.slice(i, i + BATCH);
+    checkCostLimit(config, EMBED_MODEL);
     const res = await client.embeddings.create({
       model: EMBED_MODEL,
       input: slice.map((p) => p.text),
     });
+    countEmbedding(config, EMBED_MODEL, res.usage, slice.map((p) => p.text));
     if (res.data.length !== slice.length) {
       throw new Error(
         `embedding count mismatch: got ${res.data.length}, expected ${slice.length}`
@@ -381,7 +389,9 @@ export async function semanticSearch(
     throw new Error("No semantic index. Run /index to build one.");
   }
   const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL });
+  checkCostLimit(config, idx.model);
   const res = await client.embeddings.create({ model: idx.model, input: [query] });
+  countEmbedding(config, idx.model, res.usage, [query]);
   const qvec = res.data[0].embedding;
   const scored = idx.chunks.map((c) => ({
     file: c.file,

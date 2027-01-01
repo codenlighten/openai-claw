@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { RunawayGuard } from "./runaway.js";
 import type { ClawConfig, ModelRole } from "./config.js";
+import { checkCostLimit, recordEstimate } from "./cost.js";
 import type { Tool } from "./tools/types.js";
 import { fromResponse, isReasoningModel, readResponseStream, toResponsesInput, type ReplayItems } from "./responses.js";
 
@@ -187,6 +188,18 @@ export async function* withSilenceLimit<T>(stream: AsyncIterable<T> & { controll
   }
 }
 
+/** No connection was made. Being offline must not use up a cost limit. */
+const NEVER_SENT = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_CONNECT_TIMEOUT)$|CERT/;
+
+/** Counts the text that arrives, hidden reasoning excepted. */
+async function* countChars<T>(stream: AsyncIterable<T>, into: { chars: number }): AsyncGenerator<T> {
+  for await (const event of stream) {
+    const delta = (event as any).delta;
+    if (typeof delta === "string") into.chars += delta.length;
+    yield event;
+  }
+}
+
 /** No new attempt after this long: each may have waited for its own limit. */
 const MAX_RETRYING_MS = 600_000;
 
@@ -323,10 +336,10 @@ export class OpenAIClient {
       return this.completeStreaming(body, opts);
     }
 
-    const response = await withRetry(() =>
-      this.client.chat.completions.create(body, { signal: opts.abortSignal }),
-      { signal: opts.abortSignal }
-    );
+    const response = await withRetry(() => {
+      checkCostLimit(this.config, model);
+      return this.counted(body, () => this.client.chat.completions.create(body, { signal: opts.abortSignal }));
+    }, { signal: opts.abortSignal });
 
     const choice = response.choices[0];
     return {
@@ -342,6 +355,18 @@ export class OpenAIClient {
           }
         : undefined,
     };
+  }
+
+  /** A request that was sent and never answered may still be billed. */
+  private async counted<T>(body: { model?: unknown }, send: () => PromiseLike<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (e: any) {
+      const code = [e?.code, e?.cause?.code, e?.cause?.cause?.code].find((c) => typeof c === "string");
+      const refused = typeof e?.status === "number" || (code !== undefined && NEVER_SENT.test(code));
+      if (!refused) recordEstimate(this.config, String(body.model), JSON.stringify(body).length, 0, "lost reply");
+      throw e;
+    }
   }
 
   private async completeResponses(
@@ -382,14 +407,18 @@ export class OpenAIClient {
       opts.onDelta?.(text);
     };
     return withRetry(async () => {
+      checkCostLimit(this.config, model);
       if (!opts.stream) {
-        return fromResponse(await this.client.responses.create({ ...body, stream: false }, request), model);
+        return fromResponse(await this.counted(body, () => this.client.responses.create({ ...body, stream: false }, request)), model);
       }
       const limit = silenceLimit(this.config);
-      const stream = withSilenceLimit(await this.client.responses.create({ ...body, stream: true }, { ...request, timeout: limit }), limit);
+      const stream = withSilenceLimit(await this.counted(body, () => this.client.responses.create({ ...body, stream: true }, { ...request, timeout: limit })), limit);
+      const received = { chars: 0 };
       try {
-        return fromResponse(await readResponseStream(stream, onDelta), model);
+        return fromResponse(await readResponseStream(countChars(stream, received), onDelta), model);
       } catch (e: any) {
+        // Sent and partly answered, so it is paid for, but the count is lost.
+        recordEstimate(this.config, model, JSON.stringify(body).length, received.chars, "lost reply");
         const known = classifyError(e);
         throw shown ? new FriendlyApiError(known.message, false) : known;
       }
@@ -410,7 +439,8 @@ export class OpenAIClient {
     let usage: CompletionResult["usage"];
 
     await withRetry(async () => {
-      const stream = await this.client.chat.completions.create(body, { signal: opts.abortSignal, timeout: limit });
+      checkCostLimit(this.config, body.model);
+      const stream: any = await this.counted(body, () => this.client.chat.completions.create(body, { signal: opts.abortSignal, timeout: limit }));
       toolCalls = new Map();
       const guard = new RunawayGuard();
       try {
@@ -431,7 +461,7 @@ export class OpenAIClient {
           if (delta?.content) {
             content += delta.content;
             opts.onDelta?.(delta.content);
-          guard.add(delta.content);
+            guard.add(delta.content);
           }
           if (delta?.tool_calls) {
             for (const tc of delta.tool_calls) {
@@ -444,9 +474,9 @@ export class OpenAIClient {
               if (tc.id) existing.id = tc.id;
               if (tc.function?.name) existing.function.name += tc.function.name;
               if (tc.function?.arguments) {
-              existing.function.arguments += tc.function.arguments;
-              guard.add(tc.function.arguments);
-            }
+                existing.function.arguments += tc.function.arguments;
+                guard.add(tc.function.arguments);
+              }
               toolCalls.set(idx, existing);
             }
           }
@@ -454,6 +484,8 @@ export class OpenAIClient {
         }
       } catch (e: any) {
         const known = e instanceof FriendlyApiError ? e : classifyError(e);
+        const got = content.length + [...toolCalls.values()].reduce((n, t) => n + t.function.arguments.length, 0);
+        recordEstimate(this.config, body.model, JSON.stringify(body).length, got, "lost reply");
         // Once text has been shown, a retry would print it twice.
         throw content ? new FriendlyApiError(known.message, false) : known;
       }

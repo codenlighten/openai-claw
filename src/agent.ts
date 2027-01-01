@@ -1,10 +1,11 @@
 import { resolveAccess } from "./access.js";
 import { OpenAIClient, type ChatMessage, type ContentPart, type CompletionResult, type ToolCall } from "./client.js";
 import type { Tool, ToolContext } from "./tools/types.js";
+import { TestSnapshot } from "./tools/existing-tests.js";
 import type { ClawConfig, ModelRole } from "./config.js";
 import { buildSystemPrompt } from "./prompts/system.js";
 import { compactIfNeeded, estimateTokens } from "./memory/compaction.js";
-import { computeCostUSD, appendCostLog } from "./cost.js";
+import { checkCostLimit, recordEstimate, recordUsage, spendOf, usd } from "./cost.js";
 import { resolveModel } from "./client.js";
 
 export interface AgentEvent {
@@ -244,11 +245,16 @@ export class Agent {
   private client: AgentClient;
   private messages: ChatMessage[] = [];
   private toolsByName: Map<string, Tool>;
+  /** The tests as they were before this run first touched anything. */
+  private tests?: Promise<TestSnapshot | undefined>;
+  /** After a run: what the user should hear about existing tests it changed. */
+  changedTests?: string;
   private totalTokens = 0;
   private totalCachedTokens = 0;
   private totalPromptTokens = 0;
   private totalCompletionTokens = 0;
-  private totalCostUSD = 0;
+  /** The limit the user was already warned about getting close to. */
+  private warnedLimit?: number;
   /**
    * prompt_tokens the API reported for the most recent request — the exact size
    * of the conversation as the model saw it. Cleared after a compaction, when
@@ -261,6 +267,7 @@ export class Agent {
   private nextModelRole: ModelRole | null = null;
 
   constructor(private opts: AgentOptions) {
+    spendOf(opts.config); // before anyone copies the config
     this.client = opts.client ?? new OpenAIClient(opts.config);
     this.toolsByName = new Map(opts.tools.map((t) => [t.name, t]));
     if (opts.modelRole) this.modelRole = opts.modelRole;
@@ -310,7 +317,8 @@ export class Agent {
       totalCachedTokens: this.totalCachedTokens,
       totalPromptTokens: this.totalPromptTokens,
       totalCompletionTokens: this.totalCompletionTokens,
-      totalCostUSD: this.totalCostUSD,
+      /** All of claw's calls, not only this agent's. */
+      totalCostUSD: spendOf(this.opts.config).totalUSD,
       cacheHitRate: this.totalPromptTokens > 0 ? this.totalCachedTokens / this.totalPromptTokens : 0,
     };
   }
@@ -382,6 +390,21 @@ export class Agent {
    * Run the agent loop until the model stops requesting tools or the abort signal fires.
    */
   async run(handler: AgentEventHandler, abortSignal?: AbortSignal): Promise<void> {
+    this.tests = undefined;
+    this.changedTests = undefined;
+    // The last event is held back, so that what claw has to add comes before it.
+    let last: AgentEvent | undefined;
+    await this.loop((evt) => {
+      if (evt.type === "done" || evt.type === "error") last = evt;
+      else handler(evt);
+    }, abortSignal);
+    const before = await (this.tests as Promise<TestSnapshot | undefined> | undefined);
+    this.changedTests = await before?.report();
+    if (this.changedTests) handler({ type: "warning", data: this.changedTests });
+    if (last) handler(last);
+  }
+
+  private async loop(handler: AgentEventHandler, abortSignal?: AbortSignal): Promise<void> {
     const ctx: ToolContext = {
       config: this.opts.config,
       abortSignal,
@@ -468,6 +491,7 @@ export class Agent {
       const turnModel = resolveModel(this.opts.config, role);
       let completion;
       try {
+        checkCostLimit(this.opts.config, turnModel);
         completion = await this.client.complete(this.messages, this.opts.tools, {
           abortSignal,
           stream: true,
@@ -485,30 +509,25 @@ export class Agent {
         this.totalPromptTokens += completion.usage.prompt_tokens;
         this.totalCompletionTokens += completion.usage.completion_tokens;
         this.totalCachedTokens += completion.usage.cached_tokens;
-        const turnCost = computeCostUSD(
-          turnModel,
-          completion.usage.prompt_tokens,
-          completion.usage.completion_tokens,
-          completion.usage.cached_tokens
-        );
-        this.totalCostUSD += turnCost;
-        appendCostLog(this.opts.config, {
-          model: turnModel,
-          role,
-          prompt_tokens: completion.usage.prompt_tokens,
-          cached_tokens: completion.usage.cached_tokens,
-          completion_tokens: completion.usage.completion_tokens,
-          costUSD: turnCost,
-        });
+        recordUsage(this.opts.config, turnModel, completion.usage, { role });
         handler({
           type: "usage",
           data: {
             ...completion.usage,
-            totalCostUSD: this.totalCostUSD,
+            totalCostUSD: spendOf(this.opts.config).totalUSD,
             model: turnModel,
             role,
           },
         });
+      } else {
+        const received = (completion.content ?? "").length + JSON.stringify(completion.tool_calls).length;
+        recordEstimate(this.opts.config, turnModel, JSON.stringify(this.messages).length, received, role);
+      }
+      const max = this.opts.config.maxCostUSD;
+      const spent = spendOf(this.opts.config).totalUSD;
+      if (max !== undefined && spent >= max * 0.8 && spent < max && this.warnedLimit !== max) {
+        this.warnedLimit = max;
+        handler({ type: "warning", data: `${usd(spent)} of the ${usd(max)} cost limit is spent.` });
       }
 
       // Append assistant turn (with any tool calls) to the conversation.
@@ -681,6 +700,8 @@ export class Agent {
         onProgress: (chunk: string) =>
           handler({ type: "tool_progress", data: { callId: call.id, name: tool.name, chunk } }),
       };
+      // Before the first call that can change a file; reading costs nothing.
+      if (tool.mutates || tool.name === "Task") await (this.tests ??= TestSnapshot.take(this.opts.config.workdir));
       const result = await tool.run(parsedInput, runCtx);
       resultContent = result.content;
       resultIsError = !!result.isError;

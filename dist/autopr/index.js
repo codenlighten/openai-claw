@@ -168,7 +168,7 @@ export async function runAutoPr(config, task, opts = {}) {
         console.error(chalk.dim(`worktree left at ${wtDir} — the commit is safe on ${branch}`));
         return false;
     }
-    const prBody = buildPrBody(task, summary, sidecar);
+    const prBody = buildPrBody(task, summary, sidecar, agent.changedTests);
     const pr = spawnSync("gh", ["pr", "create", "--base", base, "--head", branch, "--title", truncate(task, 70), "--body", prBody, "--draft"], { cwd: wtDir, encoding: "utf8" });
     if (pr.status !== 0) {
         console.error(chalk.red(`gh pr create failed: ${pr.stderr || pr.stdout}`));
@@ -185,11 +185,12 @@ function buildCommitMessage(task, summary) {
     const body = summary ? `\n\n${summary.trim()}` : "";
     return `${subject}${body}`;
 }
-export function buildPrBody(task, summary, sidecar) {
+export function buildPrBody(task, summary, sidecar, changedTests) {
     const lines = [
         "## Summary",
         summary.trim() || `Automated agent change for: ${task}`,
         "",
+        ...(changedTests ? ["## Changed tests", changedTests, ""] : []),
         "## Test plan",
         "- [ ] Review the diff",
         "- [ ] Run the relevant tests in your environment",

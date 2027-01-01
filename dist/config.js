@@ -56,6 +56,10 @@ export function loadConfig(overrides = {}) {
         sandbox: userSettings.sandbox === true,
         maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
         maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
+        maxCostUSD: costLimit(userSettings.maxCostUSD, projectSettings.maxCostUSD),
+        // From the user only. A project could call an expensive model free.
+        prices: ownPrices(userSettings.prices),
+        spend: { totalUSD: 0 },
         models: { ...DEFAULTS.models, ...(userSettings.models ?? {}), ...(projectSettings.models ?? {}) },
         workdir,
         homeDir,
@@ -66,6 +70,27 @@ export function loadConfig(overrides = {}) {
     };
     delete merged.models.default; // folded into `model` above
     return merged;
+}
+/** A project may lower the user's limit, never raise or remove it. */
+function costLimit(user, project) {
+    const valid = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    // Ignoring a limit the user meant to set would be the expensive mistake.
+    if (user !== undefined && user !== null && !valid(user)) {
+        throw new Error(`maxCostUSD in ~/.openai-claw/settings.json must be a number of dollars, not ${JSON.stringify(user)}.`);
+    }
+    const limits = [user, project].filter(valid);
+    return limits.length > 0 ? Math.min(...limits) : undefined;
+}
+function ownPrices(prices) {
+    if (prices === undefined || prices === null)
+        return undefined;
+    const number = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+    for (const [model, p] of Object.entries(prices)) {
+        if (!number(p?.inputUSDPerMtok) || !number(p?.outputUSDPerMtok) || (p.cachedUSDPerMtok !== undefined && !number(p.cachedUSDPerMtok))) {
+            throw new Error(`prices["${model}"] in ~/.openai-claw/settings.json needs inputUSDPerMtok and outputUSDPerMtok, in dollars.`);
+        }
+    }
+    return prices;
 }
 function apiChoice(value) {
     return value === "responses" || value === "chat" ? value : undefined;
