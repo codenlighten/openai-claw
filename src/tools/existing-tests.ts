@@ -118,7 +118,9 @@ export class TestSnapshot {
     /** Tests git has, by path: the id of the committed text. */
     private committed: Map<string, string>,
     /** Tests that differed from the commit already: their text. */
-    private own: Map<string, string>
+    private own: Map<string, string>,
+    /** Tests whose text was not kept: too large, or unreadable. */
+    private unread: Set<string>
   ) {}
 
   /** Undefined outside a git repository. */
@@ -136,18 +138,20 @@ export class TestSnapshot {
       }
       const committed = new Map<string, string>();
       const own = new Map<string, string>();
+      const unread = new Set<string>();
       const files = [...new Set(list.split("\0"))].filter((file) => TEST_FILE.test(file));
       const look = async (file: string) => {
         const full = path.join(workdir, file);
         const s = stat(full);
-        if (!s?.isFile() || s.size > MAX_TEST_BYTES) return;
-        const data = await fs.promises.readFile(full);
+        if (!s?.isFile()) return;
+        const data = s.size <= MAX_TEST_BYTES ? await fs.promises.readFile(full).catch(() => undefined) : undefined;
+        if (!data) return void unread.add(file);
         const id = ids.get(file);
         if (id && blobId(data, id.length) === id) committed.set(file, id);
         else own.set(file, data.toString("utf8"));
       };
-      for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map((f) => look(f).catch(() => {})));
-      return new TestSnapshot(workdir, startedAt, committed, own);
+      for (let i = 0; i < files.length; i += 64) await Promise.all(files.slice(i, i + 64).map(look));
+      return new TestSnapshot(workdir, startedAt, committed, own, unread);
     } catch {
       return undefined;
     }
@@ -155,14 +159,15 @@ export class TestSnapshot {
 
   /** What to tell the user, or undefined when every test still says what it said. */
   async report(): Promise<string | undefined> {
-    const files = [...new Set([...this.committed.keys(), ...this.own.keys()])].filter((file) => {
+    const touched = (file: string) => {
       const s = stat(path.join(this.workdir, file));
       return !s || s.ctimeMs >= this.startedAt;
-    });
+    };
+    const files = [...this.committed.keys(), ...this.own.keys()].filter(touched);
     const found: string[] = [];
     let added: Map<string, string> | undefined;
     const deadline = Date.now() + MAX_REPORT_MS;
-    let unchecked = 0;
+    let unchecked = [...this.unread].filter(touched).length;
     for (const file of files.sort()) {
       if (Date.now() > deadline) {
         unchecked++;
@@ -174,6 +179,7 @@ export class TestSnapshot {
       try {
         before = this.own.get(file) ?? (await git(this.workdir, "cat-file", "blob", id!));
       } catch {
+        unchecked++;
         continue;
       }
       if (countLines(before).size === 0) continue;
@@ -200,7 +206,7 @@ export class TestSnapshot {
       const { count, first } = missing(before, after);
       if (count > 0) found.push(`${file} (${count} line${count > 1 ? "s" : ""}, such as: \`${first.slice(0, 120).replace(/`/g, "'")}\`)`);
     }
-    const rest = unchecked ? `\n  - not checked, it took too long: ${unchecked} file(s)` : "";
+    const rest = unchecked ? `\n  - touched, but could not be compared: ${unchecked} file(s)` : "";
     if (found.length === 0 && !rest) return undefined;
     if (found.length === 0) return `Could not check whether this run changed existing tests:${rest}`;
     const shown = found.slice(0, 5).map((f) => `\n  - ${f.replace(/\p{Cc}/gu, " ")}`);

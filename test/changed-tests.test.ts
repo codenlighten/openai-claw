@@ -102,10 +102,23 @@ describe("the user hears about changed tests", () => {
     sh("rm test/a.test.ts");
     const now = vi.spyOn(Date, "now").mockReturnValueOnce(0);
     try {
-      expect(await snapshot.report()).toMatch(/not checked, it took too long: 1 file/);
+      expect(await snapshot.report()).toMatch(/could not be compared: 1 file/);
     } finally {
       now.mockRestore();
     }
+  });
+
+  it("when a test could not be compared, if the run touched it", async () => {
+    fs.writeFileSync(at("test/big.test.ts"), 'it("big", () => expect(1).toBe(1));\n'.repeat(70_000));
+    sh("git add . && git commit -qm big; sleep 0.1"); // older than the slack for coarse file times
+    expect((await run([bash("echo x >> code.ts")])).note).toBeUndefined();
+    expect((await run([bash("echo >> test/big.test.ts")])).note).toMatch(/Could not check.*\n.*could not be compared: 1 file/);
+  });
+
+  it("when git no longer has the committed text", async () => {
+    const snapshot = (await TestSnapshot.take(dir))!;
+    sh("echo 'x()' > test/a.test.ts; rm -rf .git/objects/*");
+    expect(await snapshot.report()).toMatch(/could not be compared: 1 file/);
   });
 
   it("in a folder inside the repository", async () => {

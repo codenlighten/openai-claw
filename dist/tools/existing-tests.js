@@ -106,15 +106,19 @@ export class TestSnapshot {
     startedAt;
     committed;
     own;
+    unread;
     constructor(workdir, startedAt, 
     /** Tests git has, by path: the id of the committed text. */
     committed, 
     /** Tests that differed from the commit already: their text. */
-    own) {
+    own, 
+    /** Tests whose text was not kept: too large, or unreadable. */
+    unread) {
         this.workdir = workdir;
         this.startedAt = startedAt;
         this.committed = committed;
         this.own = own;
+        this.unread = unread;
     }
     /** Undefined outside a git repository. */
     static async take(workdir) {
@@ -132,13 +136,16 @@ export class TestSnapshot {
             }
             const committed = new Map();
             const own = new Map();
+            const unread = new Set();
             const files = [...new Set(list.split("\0"))].filter((file) => TEST_FILE.test(file));
             const look = async (file) => {
                 const full = path.join(workdir, file);
                 const s = stat(full);
-                if (!s?.isFile() || s.size > MAX_TEST_BYTES)
+                if (!s?.isFile())
                     return;
-                const data = await fs.promises.readFile(full);
+                const data = s.size <= MAX_TEST_BYTES ? await fs.promises.readFile(full).catch(() => undefined) : undefined;
+                if (!data)
+                    return void unread.add(file);
                 const id = ids.get(file);
                 if (id && blobId(data, id.length) === id)
                     committed.set(file, id);
@@ -146,8 +153,8 @@ export class TestSnapshot {
                     own.set(file, data.toString("utf8"));
             };
             for (let i = 0; i < files.length; i += 64)
-                await Promise.all(files.slice(i, i + 64).map((f) => look(f).catch(() => { })));
-            return new TestSnapshot(workdir, startedAt, committed, own);
+                await Promise.all(files.slice(i, i + 64).map(look));
+            return new TestSnapshot(workdir, startedAt, committed, own, unread);
         }
         catch {
             return undefined;
@@ -155,14 +162,15 @@ export class TestSnapshot {
     }
     /** What to tell the user, or undefined when every test still says what it said. */
     async report() {
-        const files = [...new Set([...this.committed.keys(), ...this.own.keys()])].filter((file) => {
+        const touched = (file) => {
             const s = stat(path.join(this.workdir, file));
             return !s || s.ctimeMs >= this.startedAt;
-        });
+        };
+        const files = [...this.committed.keys(), ...this.own.keys()].filter(touched);
         const found = [];
         let added;
         const deadline = Date.now() + MAX_REPORT_MS;
-        let unchecked = 0;
+        let unchecked = [...this.unread].filter(touched).length;
         for (const file of files.sort()) {
             if (Date.now() > deadline) {
                 unchecked++;
@@ -176,6 +184,7 @@ export class TestSnapshot {
                 before = this.own.get(file) ?? (await git(this.workdir, "cat-file", "blob", id));
             }
             catch {
+                unchecked++;
                 continue;
             }
             if (countLines(before).size === 0)
@@ -205,7 +214,7 @@ export class TestSnapshot {
             if (count > 0)
                 found.push(`${file} (${count} line${count > 1 ? "s" : ""}, such as: \`${first.slice(0, 120).replace(/`/g, "'")}\`)`);
         }
-        const rest = unchecked ? `\n  - not checked, it took too long: ${unchecked} file(s)` : "";
+        const rest = unchecked ? `\n  - touched, but could not be compared: ${unchecked} file(s)` : "";
         if (found.length === 0 && !rest)
             return undefined;
         if (found.length === 0)
