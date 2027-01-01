@@ -172,7 +172,7 @@ Alongside the audit story, claw is a full coding agent — competitive surface w
 - **Permission system** — `ask` / `acceptEdits` / `bypassPermissions` / `plan` modes; allowlist + denylist via `settings.json`. "Always" / "save" answers scope to the described key (e.g. `Bash(npm:*)`) rather than the bare tool name.
 - **Subagents** — `Task` tool spawns an isolated agent. Built-in `general-purpose` / `explore` plus a frontmatter-driven registry. Optional `isolation: "worktree"` runs the subagent in a temp git worktree and returns a sanitized diff (sensitive paths like `.env`, `*.pem`, `id_rsa` are redacted).
 - **Plan mode** — read-only investigation, no mutations until approved
-- **Hooks** — `PreToolUse` / `PostToolUse` / `UserPromptSubmit` / `Stop` / `SessionStart` / `SessionEnd` / `PreCompact` / `SubagentStop` / `Notification` shell hooks (exit 2 = block)
+- **Hooks** — `PreToolUse` / `PostToolUse` / `UserPromptSubmit` / `Stop` / `SessionStart` / `SessionEnd` / `PreCompact` / `SubagentStop` shell hooks (exit 2 = block). Tool hooks also see what subagents do; `cwd` in the payload says where
 - **Project trust gate** — before a repo can run commands through `.claw/`, instruct the model through `CLAUDE.md`, `CLAW.md`, agents or skills, send notifications, redirect your API key or loosen permissions, claw lists what it asks for. Your answer is remembered for exactly that content: when it changes, claw asks again and shows what is new. `claw trust` reviews a project without starting a session, `--yes` approves it from a script, `--revoke` forgets it.
 - **Skills** — Markdown skill files with frontmatter, invoked as `/skill-name`
 - **Persistent memory** — `MEMORY.md` index + per-entry frontmatter files
@@ -252,7 +252,7 @@ What the sandbox actually is, so you can judge it:
 - **Path rules.** `Read(/usr/include/**)`, `Read(~/notes.md)` and `Write(/tmp/out/**)` work in `allowedTools` and `deniedTools`; a `Write` rule covers Edit too. The only wildcard is a final `/**`. Deny rules may be relative to the project (`Read(.env)`), and a search that would include a denied path is refused as a whole.
 - **Project-level hooks, MCP servers, notifications, endpoint and permission settings need trust.** A cloned repository could otherwise redirect your API key or switch off prompts. Approval is stored per item with a hash of its content, including every file in `.claw/` when the project has hooks or MCP servers. It also covers the project files a hook or server command names, wherever they are, and follows them through shell scripts, makefiles and `package.json` scripts. The model must ask before it writes to one of these files. Non-interactive runs deny; approve with `claw trust` first.
 - **Plugin MCP servers need a second, explicit step.** `claw install` never registers them — it prints what they would run. `claw plugins trust <name>` registers them, `claw plugins untrust <name>` removes them. This is separate because plugin servers land in *user* settings and so apply to every project.
-- **What the hook check cannot see.** claw reads a command, it does not run it. It misses file names put together at run time, wildcards, and modules that a Node or Python script imports. It checks when a session starts, so a script you edit during a session runs as edited until the next start.
+- **What the hook check cannot see.** claw reads a command, it does not run it. It misses file names put together at run time, wildcards, and modules that a Node or Python script imports. The code behind a project's hooks is checked again before each run. If it changed, claw leaves the hook out, and a `PreToolUse` or `UserPromptSubmit` hook blocks until you review the change with `claw trust` in another terminal. What changes while a hook runs counts as written by the hook and needs no review. A guard hook that times out (30 seconds) or cannot start also blocks. An MCP server is checked only when it starts.
 - **A project cannot write to your system prompt without consent.** `.claw/agents/*.md` and `.claw/skills/*/SKILL.md` are loaded only after the trust prompt — an agent definition's description otherwise reaches the model through the Task tool catalog before you type anything.
 - **The dashboard binds loopback only.** It serves whole transcripts with no authentication. It answers only to `localhost`, an IP address or the host you configured, which blocks DNS rebinding from a website.
 
@@ -352,7 +352,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.10.0 | Instructions and secrets | project instructions need approval, secret files ask before being read and stay out of searches |
 | 0.11.0 | Full transcript audit | the audit covers tool output, message order and the system prompt; messages from slash commands are signed |
 | 0.11.1 | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
-| **0.12.0** | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
+| 0.12.0 | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
+| **0.13.0** | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 

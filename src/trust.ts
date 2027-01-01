@@ -26,6 +26,9 @@ function readUserSettings(config: ClawConfig): UserSettings {
   }
 }
 
+/** What the user settings say is approved for this project at this moment. */
+export const storedApproval = (config: ClawConfig) => approvedItems(config);
+
 function approvedItems(config: ClawConfig): ApprovedItems | undefined {
   const all = readUserSettings(config).projectTrust;
   const here = path.resolve(config.workdir);

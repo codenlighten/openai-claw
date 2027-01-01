@@ -2,11 +2,10 @@ import readline from "node:readline";
 import chalk from "chalk";
 import { readlinePrompter } from "../permissions/index.js";
 import { findCommand, builtinCommands } from "../commands/index.js";
-import { HookRunner } from "../hooks/index.js";
 import { prepareUserMessage } from "../input.js";
 import { saveSession } from "../session.js";
 import { notify } from "../notifications/index.js";
-export async function startRepl({ agent, config, permissions, sessionAttestor }) {
+export async function startRepl({ hooks, agent, config, permissions, sessionAttestor }) {
     const completer = (line) => {
         if (!line.startsWith("/"))
             return [[], line];
@@ -26,7 +25,6 @@ export async function startRepl({ agent, config, permissions, sessionAttestor })
     permissions.setPrompter(readlinePrompter(rl));
     // Multi-line input: a single trailing backslash on a line continues to the next.
     let multilineBuffer = null;
-    const hooks = new HookRunner(config);
     const sessionRef = {};
     const reviewRef = {};
     await hooks.run("SessionStart", { workdir: config.workdir });

@@ -16,6 +16,8 @@ function readUserSettings(config) {
         return {};
     }
 }
+/** What the user settings say is approved for this project at this moment. */
+export const storedApproval = (config) => approvedItems(config);
 function approvedItems(config) {
     const all = readUserSettings(config).projectTrust;
     const here = path.resolve(config.workdir);

@@ -4,10 +4,12 @@ import type { Agent } from "../../agent.js";
 import type { ClawConfig } from "../../config.js";
 import type { PermissionManager } from "../../permissions/index.js";
 import type { SessionAttestor } from "../../attest/index.js";
-import { HookRunner } from "../../hooks/index.js";
+import type { HookRunner } from "../../hooks/index.js";
 import { App } from "./App.js";
 
 export async function startTui(opts: {
+  /** The one the agent uses too: it remembers which changes the hooks made themselves. */
+  hooks: HookRunner;
   agent: Agent;
   config: ClawConfig;
   permissions: PermissionManager;
@@ -20,7 +22,7 @@ export async function startTui(opts: {
       "the TUI needs an interactive terminal (stdin is not a TTY) — run `claw -p \"...\"` for non-interactive use"
     );
   }
-  const hooks = new HookRunner(opts.config);
+  const { hooks } = opts;
   await hooks.run("SessionStart", { workdir: opts.config.workdir });
   const ink = render(
     <App

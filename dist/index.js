@@ -114,7 +114,7 @@ async function main() {
         config,
         tools,
         permissionCheck: (tool, input, meta) => permissions.check(tool, input, meta),
-        spawnSubagent: (req, signal) => runSubagent(config, (t, i, m) => permissions.check(t, i, m), req, undefined, signal),
+        spawnSubagent: (req, signal) => runSubagent(config, (t, i, m) => permissions.check(t, i, m), req, undefined, signal, (e, p) => hookRunner.run(e, p)),
         runHook: (event, payload) => hookRunner.run(event, payload),
         systemPromptExtras,
     });
@@ -221,10 +221,10 @@ async function main() {
     agent.recorder = sessionAttestor;
     sessionAttestor.recordMcpServers(getConnectedServers(), trust.trustMcp);
     if (argv.tui) {
-        await startTui({ agent, config, permissions, sessionAttestor });
+        await startTui({ hooks: hookRunner, agent, config, permissions, sessionAttestor });
     }
     else {
-        await startRepl({ agent, config, permissions, sessionAttestor });
+        await startRepl({ hooks: hookRunner, agent, config, permissions, sessionAttestor });
     }
     await disconnectAll();
 }
