@@ -1,14 +1,33 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { hookItem } from "../project-items.js";
-import { isApprovedItem } from "../trust.js";
+import { coversCode, hookCode, hookItem } from "../project-items.js";
+import { isApprovedItem, storedApproval } from "../trust.js";
+import { visibleText } from "../permissions/index.js";
+const EVENTS = [
+    "PreToolUse",
+    "PostToolUse",
+    "UserPromptSubmit",
+    "Stop",
+    "SessionStart",
+    "SessionEnd",
+    "PreCompact",
+    "SubagentStop",
+];
+const GONE = "gone";
+/** Hooks that can stand guard. One that may not run must not wave things through. */
+const GUARDS = ["PreToolUse", "UserPromptSubmit"];
 export class HookRunner {
     config;
     hooks = [];
+    warned = new Set();
+    approvedItems;
+    /** Code the hooks changed themselves: id → hash. */
+    ownChanges = new Map();
     /** Project hooks run only in a project the user trusted, unless told otherwise. */
     constructor(config, opts = {}) {
         this.config = config;
+        this.approvedItems = config.approvedProjectItems ?? {};
         this.hooks = loadHooks(config, opts.includeProject ?? config.trustProjectDefinitions === true);
     }
     async run(event, payload) {
@@ -26,21 +45,92 @@ export class HookRunner {
             return true;
         });
         const outcomes = [];
+        if (matches.length === 0)
+            return outcomes;
+        let now = this.projectCode();
         for (const h of matches) {
+            const changed = this.changedCode(h, now);
+            if (changed.length) {
+                outcomes.push(this.refuse(h, changed));
+                continue;
+            }
             const res = spawnSync("bash", ["-c", h.command], {
                 input: JSON.stringify(payload),
                 encoding: "utf8",
                 timeout: 30_000,
                 cwd: this.config.workdir,
             });
+            // No exit status: it timed out, was killed or never started. A guard that
+            // could not finish has not said yes.
+            const unfinished = res.status === null;
             outcomes.push({
                 exitCode: res.status ?? -1,
                 stdout: res.stdout ?? "",
-                stderr: res.stderr ?? "",
-                blocked: (res.status ?? 0) === 2, // exit 2 = block, by convention
+                stderr: unfinished ? `the hook did not finish: ${res.error?.message ?? res.signal}` : res.stderr,
+                blocked: unfinished ? GUARDS.includes(event) : res.status === 2, // exit 2 = block, by convention
             });
+            // What an approved hook itself writes, a build for example, needs no new
+            // approval. A change someone else makes while the hook runs counts as its own.
+            const after = this.projectCode();
+            for (const [id, hash] of after)
+                if (now.get(id) !== hash)
+                    this.ownChanges.set(id, hash);
+            for (const id of now.keys())
+                if (!after.has(id))
+                    this.ownChanges.set(id, GONE);
+            now = after;
         }
         return outcomes;
+    }
+    /** id → hash of all code the project's hooks run, as it is now. */
+    projectCode() {
+        const all = new Map();
+        for (const h of this.hooks) {
+            if (!h.approved)
+                continue;
+            h.approved.now = hookCode(this.config.workdir, h.command);
+            for (const [id, hash] of h.approved.now)
+                all.set(id, hash);
+        }
+        return all;
+    }
+    /** The code of this hook that is not what the user approved, by id. */
+    changedCode(h, all) {
+        if (!h.approved)
+            return [];
+        const { item, ids, now } = h.approved;
+        const isOwn = (id, hash) => this.ownChanges.get(id) === hash;
+        const changed = [...now].filter(([id, hash]) => !coversCode(this.approvedItems, id, hash) && !isOwn(id, hash)).map(([id]) => id);
+        // A guard whose script is gone fails to start, and that would not block.
+        const gone = ids.filter((id) => !all.has(id) && !this.isThere(id) && !isOwn(id, GONE));
+        if (gone.length)
+            return [...changed, ...gone];
+        if (changed.length === 0)
+            return [];
+        // The user may have reviewed it since, with `claw trust` in another terminal.
+        const stored = storedApproval(this.config);
+        if (!stored || stored[item.id] !== item.hash || ![...now].every(([id, hash]) => coversCode(stored, id, hash) || isOwn(id, hash)))
+            return changed;
+        this.approvedItems = { ...this.approvedItems, ...stored }; // some may be approved for this session only
+        h.approved.ids = [...now.keys()];
+        return [];
+    }
+    /** A file the hook no longer names is not a missing one. */
+    isThere(id) {
+        return id.startsWith("file ") && fs.existsSync(path.join(this.config.workdir, id.slice("file ".length)));
+    }
+    refuse(h, changed) {
+        const gone = (id) => id.startsWith("file ") && !this.isThere(id);
+        const names = changed.slice(0, 3).map((id) => id === "incomplete" ? "more files than claw can follow" : visibleText(id.replace(/^file /, "")) + (gone(id) ? " (deleted)" : ""));
+        const more = changed.length > 3 ? ` and ${changed.length - 3} more` : "";
+        const what = `this project's ${h.event} hook did not run: ${names.join(", ")}${more} changed since the user approved it`;
+        const guard = GUARDS.includes(h.event);
+        const key = `${h.event} ${h.command} ${changed.join()}`;
+        if (!this.warned.has(key)) {
+            this.warned.add(key);
+            console.error(`[claw] ${what}. ${guard ? "Until you review it, what it guards is blocked. " : ""}${changed.some(gone) ? "Put the file back, or start claw again." : "Run `claw trust` in this folder from another terminal."}`);
+        }
+        return { exitCode: -1, stdout: "", stderr: `${what}. Only the user can review it.`, blocked: guard };
     }
 }
 function loadHooks(config, includeProject) {
@@ -55,10 +145,15 @@ function loadHooks(config, includeProject) {
         for (const [event, defs] of Object.entries(s.hooks)) {
             if (!Array.isArray(defs))
                 continue;
+            if (!EVENTS.includes(event)) {
+                console.warn(`[claw] ignoring hooks for ${visibleText(JSON.stringify(event))}: there is no such event (${EVENTS.join(", ")})`);
+                continue;
+            }
             for (const d of defs) {
                 if (!d?.command)
                     continue;
-                if (s === projectSettings && !isApprovedItem(config, hookItem(event, d)))
+                const item = s === projectSettings ? hookItem(event, d) : undefined;
+                if (item && !isApprovedItem(config, item))
                     continue;
                 if (d.matcher) {
                     try {
@@ -69,7 +164,13 @@ function loadHooks(config, includeProject) {
                         continue;
                     }
                 }
-                hooks.push({ event: event, matcher: d.matcher, command: d.command });
+                hooks.push({
+                    event: event,
+                    matcher: d.matcher,
+                    command: d.command,
+                    // Without a list, the caller vouched for the project itself.
+                    approved: item && config.approvedProjectItems && { item, ids: [...hookCode(config.workdir, d.command).keys()], now: new Map() },
+                });
             }
         }
     }

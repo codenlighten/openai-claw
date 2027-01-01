@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { redactSensitiveHunks, collectWorktreeDiff, countCommitsSince, runSubagent } from "../src/subagent.js";
+import { OpenAIClient } from "../src/client.js";
 import { buildTaskTool } from "../src/tools/task.js";
 
 describe("subagent worktree diff redaction", () => {
@@ -171,5 +172,29 @@ describe("abort propagation into subagents", () => {
       controller.signal
     );
     expect(result).toContain("aborted");
+  });
+
+  it("the parent's hooks watch the subagent too", async () => {
+    // A guard used to be avoidable by handing the work to a subagent.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claw-subhook-"));
+    const target = path.join(dir, "made.txt");
+    const complete = vi.spyOn(OpenAIClient.prototype, "complete");
+    const reply = (content: string | null, tool_calls: any[] = []) => ({ content, tool_calls, finish_reason: tool_calls.length ? "tool_calls" : "stop" }) as any;
+    complete.mockResolvedValueOnce(reply(null, [{ id: "1", type: "function", function: { name: "Write", arguments: JSON.stringify({ file_path: target, content: "x" }) } }]));
+    complete.mockResolvedValueOnce(reply("finished"));
+    const seen: any[] = [];
+    try {
+      const result = await runSubagent({ ...cfg(), workdir: dir, contextWindow: 1_000_000 }, async () => ({ allow: true }), { description: "d", prompt: "p" }, undefined, undefined, async (event, payload) => {
+        seen.push([event, payload.tool_name ?? payload.result, payload.cwd]);
+        if (event === "SubagentStop") throw new Error("must not lose the result");
+        return [{ exitCode: 2, stdout: "", stderr: "no", blocked: true }];
+      });
+      expect(result).toBe("finished");
+      expect(seen).toEqual([["PreToolUse", "Write", dir], ["SubagentStop", "finished", dir]]);
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      complete.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

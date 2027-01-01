@@ -501,6 +501,7 @@ export class Agent {
                 const outcomes = await this.opts.runHook("PreToolUse", {
                     tool_name: tool.name,
                     tool_input: parsedInput,
+                    cwd: this.opts.config.workdir, // a subagent may work in a worktree
                 });
                 const blocked = outcomes.find((o) => o.blocked);
                 if (blocked) {
@@ -565,6 +566,7 @@ export class Agent {
                 await this.opts.runHook("PostToolUse", {
                     tool_name: tool.name,
                     tool_input: parsedInput,
+                    cwd: this.opts.config.workdir,
                     tool_output: resultContent,
                     is_error: resultIsError,
                 });

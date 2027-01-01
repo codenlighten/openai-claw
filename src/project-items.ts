@@ -103,10 +103,30 @@ export function listProjectItems(workdir: string, settings: any, overrides?: Pro
     const known = new Set(["settings.json", "CLAW.md"].map((n) => path.join(claw, n)));
     for (const f of filesIn(claw, scan)) if (!known.has(f) && !files.has(f)) files.set(f, "use file");
   }
+  addCommandFiles(workdir, commands, items, files, scan);
+  for (const [file, what] of files) {
+    const id = projectFileId(workdir, file);
+    items.push({ id, hash: readProjectFile(file)?.hash ?? unverifiable(), label: `${what} ${id.slice("file ".length)}` });
+  }
+  if (scan.incomplete) {
+    items.push({ id: "incomplete", hash: unverifiable(), label: "use more files than claw could list in full" });
+  }
+  return items;
+}
+
+/** Add what these commands run: files to `files`, package.json scripts to `items`. */
+function addCommandFiles(
+  workdir: string,
+  commands: { command: string | string[]; cwd?: string }[],
+  items: ProjectItem[],
+  files: Map<string, string>,
+  scan: { incomplete: boolean }
+): void {
+  const settingsFile = path.join(workdir, ".claw", "settings.json");
   const budget = { lookups: 0 };
   for (const { command, cwd } of commands) {
     const used = filesOfCommand(workdir, command, cwd, budget);
-    for (const f of used.files) if (!files.has(f) && f !== path.join(claw, "settings.json")) files.set(f, "run or use");
+    for (const f of used.files) if (!files.has(f) && f !== settingsFile) files.set(f, "run or use");
     for (const [name, script] of used.scripts) {
       // Two folders can spell the same name; each content gets its own item.
       const item = { id: `script ${name}`, hash: sha(script), label: `run the package.json script ${name}: ${script}` };
@@ -116,14 +136,48 @@ export function listProjectItems(workdir: string, settings: any, overrides?: Pro
     }
     if (!used.complete) scan.incomplete = true;
   }
-  for (const [file, what] of files) {
-    const id = projectFileId(workdir, file);
-    items.push({ id, hash: readProjectFile(file)?.hash ?? unverifiable(), label: `${what} ${id.slice("file ".length)}` });
+}
+
+/** A module a script in .claw/ may load without naming it. Notes and state files there change freely. */
+const CODE = /\.(sh|bash|zsh|ksh|[cm]?[jt]s|[jt]sx|py|rb|pl|php|lua|ps1)$/i;
+
+/** id → hash of the code one hook runs, as it is on disk now. */
+export function hookCode(workdir: string, command: string): Map<string, string> {
+  const items: ProjectItem[] = [];
+  const files = new Map<string, string>();
+  const scan = { incomplete: false };
+  const claw = path.join(workdir, ".claw");
+  addCommandFiles(workdir, [{ command }], items, files, scan);
+  if (command.includes(".claw") || [...files.keys()].some((f) => isInside(claw, f))) {
+    for (const f of entries(claw)) {
+      // Agents and skills are checked when they are read.
+      if (["agents", "skills"].includes(path.basename(f))) continue;
+      for (const p of isDirectory(f) ? filesIn(f, scan) : [f]) if (CODE.test(p)) files.set(p, "");
+    }
   }
-  if (scan.incomplete) {
-    items.push({ id: "incomplete", hash: unverifiable(), label: "use more files than claw could list in full" });
+  const code = new Map(items.map((i) => [i.id, i.hash]));
+  for (const f of files.keys()) code.set(projectFileId(workdir, f), readProjectFile(f)?.hash ?? UNREADABLE);
+  if (scan.incomplete) code.set("incomplete", UNREADABLE);
+  return code;
+}
+
+const UNREADABLE = "unreadable";
+
+/** Does a list of approved items cover this entry of hookCode()? */
+export function coversCode(approved: Record<string, string>, id: string, hash: string): boolean {
+  const unseen = (name: string) => Object.hasOwn(approved, name) && approved[name].startsWith("unverifiable:");
+  if (hash === UNREADABLE) return unseen(id);
+  if (!Object.hasOwn(approved, id)) return unseen("incomplete") || Object.hasOwn(approved, `${id} ${hash.slice(0, 16)}`);
+  // The suffix tells apart scripts of the same name, see addCommandFiles().
+  return approved[id] === hash || Object.hasOwn(approved, `${id} ${hash.slice(0, 16)}`);
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
   }
-  return items;
 }
 
 /** First match wins. */

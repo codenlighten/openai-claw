@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { Agent } from "./agent.js";
+import { Agent, type HookCallback } from "./agent.js";
 import type { ClawConfig } from "./config.js";
 import { getSubagentTools, getAllTools } from "./tools/index.js";
 import { createSubagentTodoTool } from "./tools/todo.js";
@@ -19,7 +19,9 @@ export async function runSubagent(
   permissionCheck: ToolContext["permissionCheck"],
   req: SubagentRequest,
   onStatus?: (event: string) => void,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  /** The parent's hooks. A guard that only watched the parent could be avoided by delegating. */
+  runHook?: HookCallback
 ): Promise<string> {
   if (abortSignal?.aborted) return "Subagent not started: aborted.";
   const kind = req.subagent_type ?? "general-purpose";
@@ -72,6 +74,7 @@ export async function runSubagent(
     tools,
     permissionCheck,
     spawnSubagent: undefined,
+    runHook,
     systemPromptExtras: baseExtras,
     systemPromptVariant: variant,
     // Standing, not one-shot: a "reasoning" subagent that reverted to the
@@ -92,6 +95,9 @@ export async function runSubagent(
       result = `Subagent error: ${evt.data}`;
     }
   }, abortSignal);
+  try {
+    await runHook?.("SubagentStop", { subagent_type: kind, description: req.description, result, cwd: runConfig.workdir });
+  } catch {} // its work is done; a failing hook must not lose it
 
   if (worktreePath) {
     const rawDiff = collectWorktreeDiff(worktreePath, baseCommit);

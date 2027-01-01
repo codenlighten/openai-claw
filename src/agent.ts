@@ -31,7 +31,7 @@ export interface HookOutcome {
 }
 
 export type HookCallback = (
-  event: "PreCompact" | "SubagentStop" | "Notification" | "PreToolUse" | "PostToolUse",
+  event: "PreCompact" | "SubagentStop" | "PreToolUse" | "PostToolUse",
   payload: Record<string, unknown>
 ) => Promise<HookOutcome[]>;
 
@@ -232,7 +232,7 @@ export interface AgentOptions {
   systemPromptExtras?: string[];
   /** Inject a custom client (mainly for tests). Defaults to a real OpenAIClient. */
   client?: AgentClient;
-  /** Optional hook runner. Used to fire PreCompact / SubagentStop / Notification. */
+  /** Optional hook runner. Fires PreToolUse, PostToolUse and PreCompact; runSubagent() fires SubagentStop. */
   runHook?: HookCallback;
   /** Standing model role for every turn. Subagents use this; the default is "default". */
   modelRole?: ModelRole;
@@ -617,6 +617,7 @@ export class Agent {
         const outcomes = await this.opts.runHook("PreToolUse", {
           tool_name: tool.name,
           tool_input: parsedInput,
+          cwd: this.opts.config.workdir, // a subagent may work in a worktree
         });
         const blocked = outcomes.find((o) => o.blocked);
         if (blocked) {
@@ -682,6 +683,7 @@ export class Agent {
         await this.opts.runHook("PostToolUse", {
           tool_name: tool.name,
           tool_input: parsedInput,
+          cwd: this.opts.config.workdir,
           tool_output: resultContent,
           is_error: resultIsError,
         });

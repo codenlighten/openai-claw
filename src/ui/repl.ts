@@ -4,20 +4,21 @@ import type { Agent, AgentEvent } from "../agent.js";
 import type { ClawConfig } from "../config.js";
 import { readlinePrompter, type PermissionManager } from "../permissions/index.js";
 import { findCommand, builtinCommands } from "../commands/index.js";
-import { HookRunner } from "../hooks/index.js";
+import type { HookRunner } from "../hooks/index.js";
 import { prepareUserMessage } from "../input.js";
 import { saveSession } from "../session.js";
 import { notify } from "../notifications/index.js";
 import type { SessionAttestor } from "../attest/index.js";
 
 export interface ReplOptions {
+  hooks: HookRunner;
   agent: Agent;
   config: ClawConfig;
   permissions: PermissionManager;
   sessionAttestor?: SessionAttestor;
 }
 
-export async function startRepl({ agent, config, permissions, sessionAttestor }: ReplOptions): Promise<void> {
+export async function startRepl({ hooks, agent, config, permissions, sessionAttestor }: ReplOptions): Promise<void> {
   const completer = (line: string): [string[], string] => {
     if (!line.startsWith("/")) return [[], line];
     const prefix = line.slice(1).split(/\s+/)[0] ?? "";
@@ -40,7 +41,6 @@ export async function startRepl({ agent, config, permissions, sessionAttestor }:
   // Multi-line input: a single trailing backslash on a line continues to the next.
   let multilineBuffer: string[] | null = null;
 
-  const hooks = new HookRunner(config);
   const sessionRef: { current?: string } = {};
   const reviewRef: { current?: unknown } = {};
   await hooks.run("SessionStart", { workdir: config.workdir });

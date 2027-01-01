@@ -11,7 +11,9 @@ import { isSecretFile } from "./secrets.js";
  * config + permission manager. Their result is a single text string returned to
  * the parent's Task tool call.
  */
-export async function runSubagent(config, permissionCheck, req, onStatus, abortSignal) {
+export async function runSubagent(config, permissionCheck, req, onStatus, abortSignal, 
+/** The parent's hooks. A guard that only watched the parent could be avoided by delegating. */
+runHook) {
     if (abortSignal?.aborted)
         return "Subagent not started: aborted.";
     const kind = req.subagent_type ?? "general-purpose";
@@ -64,6 +66,7 @@ export async function runSubagent(config, permissionCheck, req, onStatus, abortS
         tools,
         permissionCheck,
         spawnSubagent: undefined,
+        runHook,
         systemPromptExtras: baseExtras,
         systemPromptVariant: variant,
         // Standing, not one-shot: a "reasoning" subagent that reverted to the
@@ -84,6 +87,10 @@ export async function runSubagent(config, permissionCheck, req, onStatus, abortS
             result = `Subagent error: ${evt.data}`;
         }
     }, abortSignal);
+    try {
+        await runHook?.("SubagentStop", { subagent_type: kind, description: req.description, result, cwd: runConfig.workdir });
+    }
+    catch { } // its work is done; a failing hook must not lose it
     if (worktreePath) {
         const rawDiff = collectWorktreeDiff(worktreePath, baseCommit);
         const commits = countCommitsSince(worktreePath, baseCommit);

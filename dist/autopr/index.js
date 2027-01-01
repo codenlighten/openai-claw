@@ -89,7 +89,7 @@ export async function runAutoPr(config, task, opts = {}) {
         config: runConfig,
         tools,
         permissionCheck: (t, i, m) => permissions.check(t, i, m),
-        spawnSubagent: (req, signal) => runSubagent(runConfig, (t, i, m) => permissions.check(t, i, m), req, undefined, signal),
+        spawnSubagent: (req, signal) => runSubagent(runConfig, (t, i, m) => permissions.check(t, i, m), req, undefined, signal, (e, p) => hookRunner.run(e, p)),
         runHook: (event, payload) => hookRunner.run(event, payload),
     });
     // An agent-authored PR is exactly the artifact this project exists to make
