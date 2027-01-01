@@ -366,7 +366,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.14.0 | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
 | 0.15.0 | Long tasks | brief connection losses no longer end a task; runaway and silent replies are stopped and repeated; edits apply in order; 200 turns instead of 50 |
 | 0.16.0 | No surprises | a cost limit that counts every model call; claw names the existing tests a run changed; compaction keeps which commands were run |
-| **0.17.0** | Evidence | claw sends the model back once to existing tests it changed (on one task: 0 of 30 runs broke a test with it, 7 of 30 without); subagent results carry a record claw made itself and can be handed on by id; slow connections get more time |
+| 0.17.0 | Evidence | claw sends the model back once to existing tests it changed (on one task: 0 of 30 runs broke a test with it, 7 of 30 without); subagent results carry a record claw made itself and can be handed on by id; slow connections get more time |
+| **0.17.1** | Fixes | a broken folder name from the model no longer ends the program; `claw -p` exits with 1 when the answer was cut off |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
