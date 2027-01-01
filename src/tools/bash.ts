@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { type Tool, ok, err } from "./types.js";
-import { commandEnv } from "../env.js";
+import { shellCommand, type ShellCommand } from "../sandbox.js";
 import { spawnBackgroundShell } from "./shell.js";
 
 const DEFAULT_TIMEOUT = 120_000;
@@ -12,6 +12,7 @@ export const bashTool: Tool<{
   description?: string;
   timeout?: number;
   run_in_background?: boolean;
+  with_secrets?: boolean;
 }> = {
   name: "Bash",
   description:
@@ -29,8 +30,14 @@ export const bashTool: Tool<{
     required: ["command"],
   },
   async run(input, ctx) {
+    let start: ShellCommand;
+    try {
+      start = shellCommand(ctx.config, input.command, { withSecrets: input.with_secrets === true, background: input.run_in_background === true });
+    } catch (e: any) {
+      return err(`Command not run: ${e?.message ?? String(e)}`);
+    }
     if (input.run_in_background) {
-      const shell = spawnBackgroundShell(ctx.config, input.command);
+      const shell = spawnBackgroundShell(ctx.config, input.command, start);
       return ok(
         `Started background shell ${shell.id} (pid ${shell.pid}).\nUse BashOutput(shell_id="${shell.id}") to poll, KillShell to stop.`
       );
@@ -38,9 +45,9 @@ export const bashTool: Tool<{
     const timeout = Math.min(input.timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
     const cwd = ctx.config.workdir;
     return new Promise((resolve) => {
-      const child = spawn("bash", ["-c", input.command], {
+      const child = spawn(start.file, start.args, {
         cwd,
-        env: commandEnv(),
+        env: start.env,
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -106,4 +113,17 @@ export const bashTool: Tool<{
     });
   },
   preview: (input) => `Bash: ${input.command.split("\n")[0].slice(0, 100)}`,
+};
+
+/** With the sandbox on, the model needs to know what it cannot see and how to ask. */
+export const sandboxedBashTool: typeof bashTool = {
+  ...bashTool,
+  description: `${bashTool.description} Commands run in a sandbox: credentials (.env files and private keys that git does not track, logins of gh, docker and cloud tools) and folders of other projects are hidden, and processes started with & end with the command. If a command fails because it needs one of these, run it again with with_secrets=true; the user is asked each time. Do not use it otherwise.`,
+  parameters: {
+    ...bashTool.parameters,
+    properties: {
+      ...bashTool.parameters.properties,
+      with_secrets: { type: "boolean", description: "Run outside the sandbox, for a command that needs credentials. The user must approve it." },
+    },
+  },
 };

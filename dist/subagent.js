@@ -26,7 +26,7 @@ runHook) {
     if (def?.tools) {
         // Same substitution getSubagentTools makes: a registered subagent that asks
         // for TodoWrite gets its own list, not the parent's.
-        const all = getAllTools()
+        const all = getAllTools(config)
             .filter((t) => t.name !== "TodoWrite")
             .concat(createSubagentTodoTool());
         tools = all.filter((t) => def.tools.includes(t.name));
@@ -35,7 +35,7 @@ runHook) {
         tools = getSubagentTools("explore");
     }
     else {
-        tools = getSubagentTools("general-purpose");
+        tools = getSubagentTools("general-purpose", config);
     }
     // System prompt: a registered subagent's frontmatter body is appended to the
     // standard subagent prompt. For the builtin types use the existing variants.

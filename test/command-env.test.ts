@@ -5,6 +5,7 @@ import path from "node:path";
 import { commandEnv, loadEnvFiles } from "../src/env.js";
 import { bashTool } from "../src/tools/bash.js";
 import { spawnBackgroundShell } from "../src/tools/shell.js";
+import { shellCommand } from "../src/sandbox.js";
 import { HookRunner } from "../src/hooks/index.js";
 
 // An approved `env` used to send the user's API key to the model.
@@ -32,7 +33,7 @@ describe("commands do not get claw's own keys", () => {
   });
 
   it("background shells", async () => {
-    const shell = spawnBackgroundShell(config(), "env");
+    const shell = spawnBackgroundShell(config(), "env", shellCommand(config(), "env"));
     await new Promise((done) => shell.child.on("exit", done));
     const log = fs.readFileSync(shell.logFile, "utf8");
     expect(log).toContain("GH_TOKEN=theirs");
