@@ -84,6 +84,7 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 - **The retained window never starts on a `tool` message** — an orphaned tool response is dropped, silently costing the model work it can see itself requesting.
 - **Edits are ordered, everything else runs side by side.** A tool with `ordered` waits for the calls before it and holds back those after it; a command is not run when an edit before it failed. Without this, a test sent along with an edit tests the old code.
 - **A tool's long text comes last in its schema.** Strict mode makes the model fill in every field in order; one that wants to stop after its text, but may not, writes junk up to the output limit. `RunawayGuard` stops what still gets through.
+- **Changed tests are found by comparing files, not by asking the model.** `TestSnapshot` uses only git commands that never run a filter or hook: the model can write `.git/config`, and claw itself is outside the sandbox.
 - **No wait for the model is unlimited.** Streams go through `withSilenceLimit`: a reply that stops arriving without the connection closing would freeze the session.
 - **`finish_reason === "length"` is not success.** Surface it; a truncated turn otherwise reads as a finished answer.
 

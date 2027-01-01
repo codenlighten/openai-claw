@@ -187,6 +187,7 @@ Alongside the audit story, claw is a full coding agent — competitive surface w
 - **Notifications** — desktop notifications for long-running tools and session completion
 - **Self-review** — `/review` asks the agent to critique the current branch's diff
 - **Evals** — `npm run eval` runs 16 scenario-based regression cases against the agent in sandboxed repos (real model calls, so it costs money); add `-- --sandbox` to run their commands in the sandbox
+- **Changed tests** — when a run changed or removed tests that were there before, in a git repository, claw names them at the end, whatever the model says about it; `claw pr` puts them in the pull request
 - **Shell escape** — prefix any input with `!` to run it directly in the shell
 - **One-shot mode** — `claw -p "your prompt"` runs once and prints the answer
 

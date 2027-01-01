@@ -132,6 +132,11 @@ describe("PR body", () => {
     expect(body).toContain("claw audit verify");
   });
 
+  it("says which existing tests the run changed", () => {
+    expect(buildPrBody("do a thing", "summary", null, "a.test.ts (deleted)")).toContain("## Changed tests\na.test.ts (deleted)");
+    expect(buildPrBody("do a thing", "summary", null)).not.toContain("Changed tests");
+  });
+
   it("says nothing about attestation when the run was not signed", () => {
     expect(buildPrBody("do a thing", "summary", null)).not.toContain("Attested run");
   });

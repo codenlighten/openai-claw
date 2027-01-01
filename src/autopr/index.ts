@@ -201,7 +201,7 @@ export async function runAutoPr(
     return false;
   }
 
-  const prBody = buildPrBody(task, summary, sidecar);
+  const prBody = buildPrBody(task, summary, sidecar, agent.changedTests);
   const pr = spawnSync(
     "gh",
     ["pr", "create", "--base", base, "--head", branch, "--title", truncate(task, 70), "--body", prBody, "--draft"],
@@ -224,11 +224,12 @@ function buildCommitMessage(task: string, summary: string): string {
   return `${subject}${body}`;
 }
 
-export function buildPrBody(task: string, summary: string, sidecar?: string | null): string {
+export function buildPrBody(task: string, summary: string, sidecar?: string | null, changedTests?: string): string {
   const lines = [
     "## Summary",
     summary.trim() || `Automated agent change for: ${task}`,
     "",
+    ...(changedTests ? ["## Changed tests", changedTests, ""] : []),
     "## Test plan",
     "- [ ] Review the diff",
     "- [ ] Run the relevant tests in your environment",

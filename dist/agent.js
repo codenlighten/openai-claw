@@ -1,5 +1,6 @@
 import { resolveAccess } from "./access.js";
 import { OpenAIClient } from "./client.js";
+import { TestSnapshot } from "./tools/existing-tests.js";
 import { buildSystemPrompt } from "./prompts/system.js";
 import { compactIfNeeded, estimateTokens } from "./memory/compaction.js";
 import { computeCostUSD, appendCostLog } from "./cost.js";
@@ -178,6 +179,10 @@ export class Agent {
     client;
     messages = [];
     toolsByName;
+    /** The tests as they were before this run first touched anything. */
+    tests;
+    /** After a run: what the user should hear about existing tests it changed. */
+    changedTests;
     totalTokens = 0;
     totalCachedTokens = 0;
     totalPromptTokens = 0;
@@ -304,6 +309,24 @@ export class Agent {
      * Run the agent loop until the model stops requesting tools or the abort signal fires.
      */
     async run(handler, abortSignal) {
+        this.tests = undefined;
+        this.changedTests = undefined;
+        // The last event is held back, so that what claw has to add comes before it.
+        let last;
+        await this.loop((evt) => {
+            if (evt.type === "done" || evt.type === "error")
+                last = evt;
+            else
+                handler(evt);
+        }, abortSignal);
+        const before = await this.tests;
+        this.changedTests = await before?.report();
+        if (this.changedTests)
+            handler({ type: "warning", data: this.changedTests });
+        if (last)
+            handler(last);
+    }
+    async loop(handler, abortSignal) {
         const ctx = {
             config: this.opts.config,
             abortSignal,
@@ -567,6 +590,9 @@ export class Agent {
                 callId: call.id,
                 onProgress: (chunk) => handler({ type: "tool_progress", data: { callId: call.id, name: tool.name, chunk } }),
             };
+            // Before the first call that can change a file; reading costs nothing.
+            if (tool.mutates || tool.name === "Task")
+                await (this.tests ??= TestSnapshot.take(this.opts.config.workdir));
             const result = await tool.run(parsedInput, runCtx);
             resultContent = result.content;
             resultIsError = !!result.isError;

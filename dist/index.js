@@ -186,7 +186,7 @@ async function main() {
                     process.stderr.write(chalk.red(d.content.slice(0, 4000)) + "\n");
             }
             if (evt.type === "warning") {
-                process.stderr.write(chalk.yellow(`! ${evt.data}`) + "\n");
+                process.stderr.write("\n" + chalk.yellow(`! ${evt.data}`) + "\n");
             }
             if (evt.type === "error") {
                 process.stderr.write(chalk.red(String(evt.data)) + "\n");

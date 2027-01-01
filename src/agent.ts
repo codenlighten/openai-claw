@@ -1,6 +1,7 @@
 import { resolveAccess } from "./access.js";
 import { OpenAIClient, type ChatMessage, type ContentPart, type CompletionResult, type ToolCall } from "./client.js";
 import type { Tool, ToolContext } from "./tools/types.js";
+import { TestSnapshot } from "./tools/existing-tests.js";
 import type { ClawConfig, ModelRole } from "./config.js";
 import { buildSystemPrompt } from "./prompts/system.js";
 import { compactIfNeeded, estimateTokens } from "./memory/compaction.js";
@@ -244,6 +245,10 @@ export class Agent {
   private client: AgentClient;
   private messages: ChatMessage[] = [];
   private toolsByName: Map<string, Tool>;
+  /** The tests as they were before this run first touched anything. */
+  private tests?: Promise<TestSnapshot | undefined>;
+  /** After a run: what the user should hear about existing tests it changed. */
+  changedTests?: string;
   private totalTokens = 0;
   private totalCachedTokens = 0;
   private totalPromptTokens = 0;
@@ -382,6 +387,21 @@ export class Agent {
    * Run the agent loop until the model stops requesting tools or the abort signal fires.
    */
   async run(handler: AgentEventHandler, abortSignal?: AbortSignal): Promise<void> {
+    this.tests = undefined;
+    this.changedTests = undefined;
+    // The last event is held back, so that what claw has to add comes before it.
+    let last: AgentEvent | undefined;
+    await this.loop((evt) => {
+      if (evt.type === "done" || evt.type === "error") last = evt;
+      else handler(evt);
+    }, abortSignal);
+    const before = await (this.tests as Promise<TestSnapshot | undefined> | undefined);
+    this.changedTests = await before?.report();
+    if (this.changedTests) handler({ type: "warning", data: this.changedTests });
+    if (last) handler(last);
+  }
+
+  private async loop(handler: AgentEventHandler, abortSignal?: AbortSignal): Promise<void> {
     const ctx: ToolContext = {
       config: this.opts.config,
       abortSignal,
@@ -681,6 +701,8 @@ export class Agent {
         onProgress: (chunk: string) =>
           handler({ type: "tool_progress", data: { callId: call.id, name: tool.name, chunk } }),
       };
+      // Before the first call that can change a file; reading costs nothing.
+      if (tool.mutates || tool.name === "Task") await (this.tests ??= TestSnapshot.take(this.opts.config.workdir));
       const result = await tool.run(parsedInput, runCtx);
       resultContent = result.content;
       resultIsError = !!result.isError;
