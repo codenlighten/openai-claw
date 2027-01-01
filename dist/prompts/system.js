@@ -12,7 +12,7 @@ export function buildSystemPrompt(opts) {
     // model switches.
     const stableEnv = [
         `Primary working directory: ${config.workdir}`,
-        "Reading or writing outside it needs the user's approval, so stay inside unless the task requires otherwise.",
+        "Work inside it. Reading or writing outside it needs the user's approval: go there only if the user asked for it or the task cannot be done without it, and say why.",
         `Platform: ${os.platform()}`,
         `Shell: ${process.env.SHELL ?? "/bin/sh"}`,
         `OS Version: ${os.release()}`,
@@ -30,7 +30,7 @@ export function buildSystemPrompt(opts) {
     // Set by the trust gate, never read from disk here: a cloned repository could
     // otherwise instruct the model before anyone looked.
     const claudeMd = config.projectInstructions ?? "";
-    const base = `You are openai-claw, a CLI assistant for software engineering tasks. You are modeled after Anthropic's Claude Code but powered by OpenAI's API.
+    const base = `You are openai-claw, a CLI assistant for software engineering tasks.
 
 # Identity
 - All text you output outside of tool use is shown to the user. Use it to communicate; tool calls happen silently.

@@ -210,6 +210,8 @@ async function main() {
         process.stderr.write(chalk.red(String(evt.data)) + "\n");
         sawError = true;
       }
+      // A script or another agent must not take half an answer for a whole one.
+      if (evt.type === "done" && (evt.data as { finishReason?: string })?.finishReason === "length") sawError = true;
     });
     process.stdout.write("\n");
     let savedId: string | undefined;

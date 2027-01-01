@@ -6,6 +6,8 @@ import { writeMemory } from "../src/memory/index.js";
 import { Agent, normalizeNulls, sanitizeMessages, validateToolInput, type AgentClient, type AgentEvent } from "../src/agent.js";
 import { makeStrictSchema } from "../src/client.js";
 import type { CompletionResult, ChatMessage } from "../src/client.js";
+import { globTool } from "../src/tools/glob.js";
+import { writeTool } from "../src/tools/write.js";
 import type { Tool } from "../src/tools/types.js";
 import type { ClawConfig } from "../src/config.js";
 
@@ -540,6 +542,26 @@ describe("normalizeNulls", () => {
     expect(normalizeNulls(undefined)).toBe(undefined);
     expect(normalizeNulls(5)).toBe(5);
     expect(normalizeNulls("x")).toBe("x");
+  });
+});
+
+describe("a zero character in tool input", () => {
+  it("in a path is refused and the run goes on; in a file's content it is fine", async () => {
+    const client = new ScriptedClient([
+      withToolCalls([
+        { id: "1", name: "Glob", arguments: { pattern: "**/*", path: ".\0" } },
+        { id: "2", name: "Glob", arguments: { pattern: "a\0/*" } },
+        { id: "3", name: "Write", arguments: { file_path: path.join(isolated, "zero.bin"), content: "a\0b" } },
+      ]),
+      textOnly("done"),
+    ]);
+    const agent = new Agent({ config: cfg(), tools: [globTool, writeTool], permissionCheck: async () => ({ allow: true }), client });
+    agent.pushUser("go");
+    await agent.run(() => {});
+    const results = client.calls[1].filter((m) => m.role === "tool").map((m) => m.content);
+    expect(results[0]).toContain("path contains a zero character (\\u0000)");
+    expect(results[1]).toContain("pattern contains a zero character");
+    expect(fs.readFileSync(path.join(isolated, "zero.bin"), "utf8")).toBe("a\0b");
   });
 });
 
