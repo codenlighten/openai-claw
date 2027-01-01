@@ -15,12 +15,16 @@ export const editTool = {
         type: "object",
         properties: {
             file_path: { type: "string", description: "Absolute path to the file to modify" },
-            old_string: { type: "string", description: "Exact text to replace" },
-            new_string: { type: "string", description: "Replacement text (must differ from old_string; empty deletes it)" },
+            // Before the texts on purpose. Strict mode demands every field, and a model
+            // that has written new_string wants to end the call. With a field still to
+            // come, gpt-6-luna filled new_string with junk in 6 of 80 replays of one
+            // saved request, and in none of 80 with this order.
             replace_all: {
                 type: "boolean",
                 description: "Replace all occurrences instead of requiring uniqueness (default false)",
             },
+            old_string: { type: "string", description: "Exact text to replace" },
+            new_string: { type: "string", description: "Replacement text (must differ from old_string; empty deletes it)" },
         },
         required: ["file_path", "old_string", "new_string"],
     },

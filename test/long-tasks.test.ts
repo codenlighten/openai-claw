@@ -7,8 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import OpenAI from "openai";
 import { Agent } from "../src/agent.js";
-import { OpenAIClient, withSilenceLimit } from "../src/client.js";
+import { makeStrictSchema, OpenAIClient, withSilenceLimit } from "../src/client.js";
 import { loadConfig } from "../src/config.js";
+import { RunawayGuard } from "../src/runaway.js";
+import { readResponseStream } from "../src/responses.js";
 import { editTool } from "../src/tools/edit.js";
 import { writeTool } from "../src/tools/write.js";
 import { bashTool } from "../src/tools/bash.js";
@@ -67,6 +69,12 @@ describe("several edits in one response", () => {
     const out = await respond([wait("a", "b"), wait("b", "a")]);
     expect(out.every((o) => o.includes("met"))).toBe(true);
   });
+});
+
+it("Edit ends with its replacement text, also in strict mode", () => {
+  const strict = makeStrictSchema(editTool.parameters);
+  expect(Object.keys(strict.properties).at(-1)).toBe("new_string");
+  expect(strict.required.at(-1)).toBe("new_string");
 });
 
 it("Edit can delete text and Write can make an empty file", async () => {
@@ -236,5 +244,65 @@ describe("changing a test that was there before", () => {
     expect(await edit("a(2)", "a(4)")).not.toMatch(/existing test/);
     expect(await edit("{ a }", "{ a, b }")).not.toMatch(/existing test/);
     expect(await edit("expect me", "x", path.join(dir, "code.ts"))).not.toMatch(/existing test/);
+  });
+});
+
+describe("a model stuck repeating itself", () => {
+  const feed = (text: string) => {
+    const guard = new RunawayGuard();
+    for (let i = 0; i < text.length; i += 7) guard.add(text.slice(i, i + 7));
+  };
+
+  it("is noticed, for spaces as well as longer patterns", () => {
+    const fn = fs.readFileSync(new URL("../src/session.ts", import.meta.url), "utf8").slice(0, 900);
+    for (const piece of [" ", "* */\\n/", "// TODO: the same long line once more, and then again\\n", fn]) {
+      expect(() => feed("const a = 1;" + piece.repeat(80_000 / piece.length)), piece).toThrow(/stuck/);
+    }
+    let seed = 1;
+    const ragged = Array.from({ length: 6_000 }, () => ((seed = (seed * 48271) % 2147483647) % 40 ? "    \n" : "     \n")).join("");
+    expect(() => feed(ragged), "uneven whitespace").toThrow(/stuck/);
+  });
+
+  it("is not claimed for long but ordinary text", () => {
+    const code = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+    const table = Array.from({ length: 2_000 }, (_, i) => `| ${i} | 0 | 0 |`).join("\n");
+    const indented = Array.from({ length: 2_000 }, (_, i) => " ".repeat(20) + `{ id: ${i}, active: true },`).join("\n");
+    for (const text of [code, JSON.stringify(code), table, indented, "=".repeat(4_000)]) expect(() => feed(text)).not.toThrow();
+  });
+
+  for (const api of ["responses", "chat"] as const) {
+    it(`is stopped and asked again (${api})`, async () => {
+      let sent = 0;
+      const pieces = api === "responses"
+        ? { start: { type: "response.output_item.added", item: { type: "function_call" } }, junk: { type: "response.function_call_arguments.delta", output_index: 0, delta: " ".repeat(50) }, end: { type: "response.completed", response: { id: "r", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] } } }
+        : { start: { choices: [] }, junk: { choices: [{ delta: { tool_calls: [{ index: 0, id: "a", function: { name: "Edit", arguments: " ".repeat(50) } }] } }] }, end: { choices: [{ delta: { content: "back" }, finish_reason: "stop" }] } };
+      const endless = { async *[Symbol.asyncIterator]() { yield pieces.start; while (sent < 100_000) { sent++; yield pieces.junk; } } };
+      const queue: object[] = [endless, { async *[Symbol.asyncIterator]() { yield pieces.end; } }];
+      const client = new OpenAIClient(cfg({ api, model: "gpt-6-luna" }));
+      const create = async () => queue.shift()!;
+      (client as any).client = { responses: { create }, chat: { completions: { create } } };
+      const r = await client.complete([{ role: "user", content: "hi" }], [], { stream: true });
+      expect(r.content).toBe("back");
+      expect(r.tool_calls).toEqual([]);
+      expect(sent).toBeLessThan(400);
+    });
+  }
+
+  it("is noticed when the server only says that it is alive", async () => {
+    vi.useFakeTimers();
+    try {
+      const wait = async function* (type: string) {
+        yield { type: "response.output_item.added", item: { type } } as any;
+        for (let i = 0; i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 5_000));
+          yield { type: "keepalive" } as any;
+        }
+        yield { type: "response.completed", response: { id: "r" } } as any;
+      };
+      const read = (type: string) => readResponseStream(wait(type)).then(() => "finished", (e) => e.message);
+      const both = [read("function_call"), read("reasoning")];
+      await vi.advanceTimersByTimeAsync(101_000);
+      expect(await Promise.all(both)).toEqual([expect.stringMatching(/stuck/), "finished"]);
+    } finally { vi.useRealTimers(); }
   });
 });

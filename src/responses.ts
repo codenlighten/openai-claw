@@ -1,3 +1,4 @@
+import { RunawayGuard } from "./runaway.js";
 import type OpenAI from "openai";
 import type { ChatMessage, CompletionResult, ContentPart, ToolCall } from "./client.js";
 
@@ -161,8 +162,20 @@ export async function readResponseStream(
   onDelta?: (text: string) => void
 ): Promise<OpenAI.Responses.Response> {
   let current = -1; // output index of the message being streamed
+  let guard: RunawayGuard | undefined; // for the message or tool call being sent
   for await (const event of stream) {
+    // Sent every few seconds; the SDK's types do not know it.
+    if ((event.type as string) === "keepalive") guard?.waiting();
     switch (event.type) {
+      case "response.output_item.added":
+        guard = event.item.type === "reasoning" ? undefined : new RunawayGuard();
+        break;
+      case "response.output_item.done":
+        guard = undefined;
+        break;
+      case "response.function_call_arguments.delta":
+        guard?.add(event.delta);
+        break;
       case "response.output_text.delta":
       case "response.refusal.delta":
         if (!event.delta) break;
@@ -170,6 +183,7 @@ export async function readResponseStream(
         if (current !== -1 && event.output_index !== current) onDelta?.("\n\n");
         current = event.output_index;
         onDelta?.(event.delta);
+        guard?.add(event.delta);
         break;
       case "response.completed":
       case "response.incomplete":

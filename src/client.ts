@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { RunawayGuard } from "./runaway.js";
 import type { ClawConfig, ModelRole } from "./config.js";
 import type { Tool } from "./tools/types.js";
 import { fromResponse, isReasoningModel, readResponseStream, toResponsesInput, type ReplayItems } from "./responses.js";
@@ -135,6 +136,7 @@ function classifyError(e: any): FriendlyApiError {
     return new FriendlyApiError(`OpenAI server error (${status}). ${msg}`, true);
   }
   // Failures reported inside a response carry a code and no HTTP status.
+  if (code === "runaway_output") return new FriendlyApiError(`The reply was stopped: ${msg}.`, true);
   if (code === "server_error" || code === "rate_limit_exceeded") {
     return new FriendlyApiError(`OpenAI error (${code}). ${msg}`, true);
   }
@@ -410,6 +412,7 @@ export class OpenAIClient {
     await withRetry(async () => {
       const stream = await this.client.chat.completions.create(body, { signal: opts.abortSignal, timeout: limit });
       toolCalls = new Map();
+      const guard = new RunawayGuard();
       try {
         for await (const chunk of withSilenceLimit(stream as any, limit) as AsyncIterable<any>) {
           const choice = chunk.choices?.[0];
@@ -428,6 +431,7 @@ export class OpenAIClient {
           if (delta?.content) {
             content += delta.content;
             opts.onDelta?.(delta.content);
+          guard.add(delta.content);
           }
           if (delta?.tool_calls) {
             for (const tc of delta.tool_calls) {
@@ -439,7 +443,10 @@ export class OpenAIClient {
               };
               if (tc.id) existing.id = tc.id;
               if (tc.function?.name) existing.function.name += tc.function.name;
-              if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
+              if (tc.function?.arguments) {
+              existing.function.arguments += tc.function.arguments;
+              guard.add(tc.function.arguments);
+            }
               toolCalls.set(idx, existing);
             }
           }
