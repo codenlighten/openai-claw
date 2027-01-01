@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { RunawayGuard } from "./runaway.js";
 import type { ClawConfig, ModelRole } from "./config.js";
+import { neverConnected } from "./connect.js";
 import { checkCostLimit, recordEstimate } from "./cost.js";
 import type { Tool } from "./tools/types.js";
 import { fromResponse, isReasoningModel, readResponseStream, toResponsesInput, type ReplayItems } from "./responses.js";
@@ -188,9 +189,6 @@ export async function* withSilenceLimit<T>(stream: AsyncIterable<T> & { controll
   }
 }
 
-/** No connection was made. Being offline must not use up a cost limit. */
-const NEVER_SENT = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|UND_ERR_CONNECT_TIMEOUT)$|CERT/;
-
 /** Counts the text that arrives, hidden reasoning excepted. */
 async function* countChars<T>(stream: AsyncIterable<T>, into: { chars: number }): AsyncGenerator<T> {
   for await (const event of stream) {
@@ -362,9 +360,9 @@ export class OpenAIClient {
     try {
       return await send();
     } catch (e: any) {
-      const code = [e?.code, e?.cause?.code, e?.cause?.cause?.code].find((c) => typeof c === "string");
-      const refused = typeof e?.status === "number" || (code !== undefined && NEVER_SENT.test(code));
-      if (!refused) recordEstimate(this.config, String(body.model), JSON.stringify(body).length, 0, "lost reply");
+      // Being offline must not use up a cost limit.
+      const free = typeof e?.status === "number" || neverConnected(e);
+      if (!free) recordEstimate(this.config, String(body.model), JSON.stringify(body).length, 0, "lost reply");
       throw e;
     }
   }
