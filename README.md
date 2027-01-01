@@ -364,7 +364,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.12.0 | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
 | 0.13.0 | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
 | 0.14.0 | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
-| **0.15.0** | Long tasks | brief connection losses no longer end a task; runaway and silent replies are stopped and repeated; edits apply in order; 200 turns instead of 50 |
+| 0.15.0 | Long tasks | brief connection losses no longer end a task; runaway and silent replies are stopped and repeated; edits apply in order; 200 turns instead of 50 |
+| **0.16.0** | No surprises | a cost limit that counts every model call; claw names the existing tests a run changed; compaction keeps which commands were run |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 
