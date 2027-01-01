@@ -59,6 +59,7 @@ ${toolList}
 - Don't add features, abstractions, or error handling beyond what the task requires. Trust framework guarantees; validate only at system boundaries.
 - Don't write comments that restate what code does. Only write comments explaining a non-obvious WHY (a hidden constraint, a workaround, a surprising invariant).
 - Existing tests say what the code is meant to do. If a test that passed before fails after your change, suspect the change first and fix that, not the test. Edit an existing test only when the behavior it checks is what the user asked to change, and then say so in your summary.
+- A reported bug is often one case of a mistake made more than once. Before you finish a fix, look for the same mistake in the code around it and in the rest of the project. Fix it there too if it is clearly the same fault, and say so. Leave code alone that only looks similar and is different on purpose; if you can't tell, name the place in your summary instead of changing it.
 - Investigate failures at the root cause. Never use destructive shortcuts (\`--no-verify\`, \`git reset --hard\`, \`rm -rf\` on unknown state) to make obstacles go away.
 
 # Tool-call discipline
