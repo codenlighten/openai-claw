@@ -414,6 +414,8 @@ export class Agent {
 
     const maxTurns = this.opts.config.maxTurns;
     let turn = 0;
+    /** Whether the model was sent back to the tests it changed. Once is enough. */
+    let asked = false;
 
     while (true) {
       if (abortSignal?.aborted) {
@@ -557,6 +559,15 @@ export class Agent {
       }
 
       if (completion.tool_calls.length === 0) {
+        if (!asked && this.opts.config.checkChangedTests !== false && !this.opts.systemPromptVariant?.startsWith("subagent")) {
+          asked = true;
+          const question = await (await this.tests)?.question();
+          if (question && !abortSignal?.aborted && turn < maxTurns) {
+            handler({ type: "warning", data: "Existing tests were changed. Asking the model to check them against the originals." });
+            this.append({ role: "user", content: question });
+            continue;
+          }
+        }
         handler({ type: "done", data: { finishReason: completion.finish_reason } });
         return;
       }

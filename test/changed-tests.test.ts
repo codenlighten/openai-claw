@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Agent, type AgentEvent } from "../src/agent.js";
+import { loadConfig } from "../src/config.js";
 import { bashTool } from "../src/tools/bash.js";
 import { editTool } from "../src/tools/edit.js";
 import { TestSnapshot } from "../src/tools/existing-tests.js";
@@ -27,21 +28,26 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 /** One run that makes these calls, one response each. */
-async function run(calls: [string, object][], extra: object = {}) {
+async function run(calls: [string, object][], extra: object = {}, then: [string, object][] = [], agentOptions: object = {}) {
   const queue: any[] = calls.map(([name, args], i) => ({
     content: null, finish_reason: "tool_calls",
     tool_calls: [{ id: `c${i}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
   }));
   queue.push({ content: "all good", tool_calls: [], finish_reason: "stop" });
+  for (const [name, args] of then) {
+    queue.push({ content: null, finish_reason: "tool_calls", tool_calls: [{ id: `t${queue.length}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+  }
+  queue.push({ content: "second answer", tool_calls: [], finish_reason: "stop" });
   const agent = new Agent({
     config: {
       workdir: dir, homeDir: dir, projectDir: dir, memoryDir: at("m"), model: "test", apiKey: "x", models: {},
       allowedTools: [], deniedTools: [], contextWindow: 1e6, compactThreshold: 1, permissionMode: "bypassPermissions",
-      maxTurns: 9, maxToolResultChars: 50_000, ...extra,
+      maxTurns: 9, maxToolResultChars: 50_000, checkChangedTests: false, ...extra,
     } as any,
     tools: [editTool, bashTool, readTool] as any,
     permissionCheck: async () => ({ allow: true }),
     client: { complete: async () => queue.shift()! } as any,
+    ...agentOptions,
   });
   agent.pushUser("go");
   const events: AgentEvent[] = [];
@@ -149,6 +155,65 @@ describe("the user is not bothered", () => {
     fs.writeFileSync(at("test/a.test.ts"), A);
     sh("git init -q");
     expect((await run([bash("rm test/a.test.ts")])).note).toBeUndefined();
+  });
+});
+
+describe("the model is sent back to tests it changed", () => {
+  const on = { checkChangedTests: true };
+  const change = () => edit("test/a.test.ts", '"empty"', '"error"');
+  const last = (agent: Agent) => agent.conversation.at(-1)!.content;
+  const questions = (agent: Agent) => agent.conversation.filter((m) => m.role === "user").slice(1).map((m) => String(m.content));
+
+  it("once, with the original lines, and the user still hears if it keeps the change", async () => {
+    const { agent, note, events } = await run([change()], on);
+    expect(questions(agent)).toHaveLength(1);
+    expect(questions(agent)[0]).toContain('test/a.test.ts, original lines that are gone:\n    expect(a(0)).toBe("empty");\n');
+    expect(last(agent)).toBe("second answer");
+    expect(note).toContain("test/a.test.ts (1 line");
+    expect(events.filter((e) => e.type === "done")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "warning")).toHaveLength(2);
+  });
+
+  it("and nothing is reported when it puts them back", async () => {
+    const { agent, note } = await run([change()], on, [edit("test/a.test.ts", '"error"', '"empty"')]);
+    expect(questions(agent)).toHaveLength(1);
+    expect(note).toBeUndefined();
+  });
+
+  it("not when no existing test changed, it is turned off, no turn is left, or it is a subagent", async () => {
+    for (const [calls, extra, options] of [
+      [[edit("code.ts", "code", "x")], on, {}],
+      [[change()], {}, {}],
+      [[change()], { ...on, maxTurns: 2 }, {}],
+      [[change()], on, { systemPromptVariant: "subagent-general" }],
+    ] as const) {
+      const { agent, events } = await run([...calls], extra, [], options);
+      expect(questions(agent)).toEqual([]);
+      expect(last(agent)).toBe("all good");
+      expect(events.at(-1)!.type).toBe("done");
+      sh("git checkout -q .");
+    }
+  });
+
+  it("with a bounded message", async () => {
+    for (let i = 0; i < 9; i++) fs.writeFileSync(at(`test/f${i}.test.ts`), Array.from({ length: 50 }, (_, n) => `expect(${i * 100 + n}).toBe("${"x".repeat(500)}");\n`).join(""));
+    sh("git add . && git commit -qm many");
+    const [q] = questions((await run([bash("rm test/f*")], on)).agent);
+    expect(q).toContain("test/f0.test.ts (deleted)");
+    expect(q).toContain("(and 38 more)");
+    expect(q).toContain("and 4 more file(s)");
+    expect(q.length).toBeLessThan(21_000);
+  });
+
+  it("unless the user turned it off; a project cannot", () => {
+    process.env.OPENAI_API_KEY ??= "x";
+    const load = (user: object, project: object) => {
+      fs.mkdirSync(at(".claw"), { recursive: true });
+      fs.writeFileSync(at("settings.json"), JSON.stringify(user));
+      fs.writeFileSync(at(".claw/settings.json"), JSON.stringify(project));
+      return loadConfig({ workdir: dir, homeDir: dir, projectDir: dir }).checkChangedTests;
+    };
+    expect([load({}, {}), load({}, { checkChangedTests: false }), load({ checkChangedTests: false }, {})]).toEqual([true, true, false]);
   });
 });
 

@@ -56,6 +56,7 @@ export function loadConfig(overrides = {}) {
         sandbox: userSettings.sandbox === true,
         maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
         maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
+        checkChangedTests: userSettings.checkChangedTests !== false,
         maxCostUSD: costLimit(userSettings.maxCostUSD, projectSettings.maxCostUSD),
         // From the user only. A project could call an expensive model free.
         prices: ownPrices(userSettings.prices),
