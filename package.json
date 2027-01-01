@@ -1,6 +1,6 @@
 {
   "name": "@smartledger.technology/openai-claw",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "A Claude Code clone powered by OpenAI models",
   "author": "Gregory J. Ward <codenlighten1@gmail.com> (CTO, SmartLedger.Technology)",
   "license": "MIT",

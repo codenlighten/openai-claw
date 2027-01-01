@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { coversCode, hookCode, hookItem } from "../project-items.js";
 import { isApprovedItem, storedApproval } from "../trust.js";
+import { commandEnv } from "../env.js";
 import { visibleText } from "../permissions/index.js";
 const EVENTS = [
     "PreToolUse",
@@ -59,6 +60,8 @@ export class HookRunner {
                 encoding: "utf8",
                 timeout: 30_000,
                 cwd: this.config.workdir,
+                // The user's own hooks are theirs to equip; a project's get no claw keys.
+                env: h.project ? commandEnv() : process.env,
             });
             // No exit status: it timed out, was killed or never started. A guard that
             // could not finish has not said yes.
@@ -168,6 +171,7 @@ function loadHooks(config, includeProject) {
                     event: event,
                     matcher: d.matcher,
                     command: d.command,
+                    project: s === projectSettings,
                     // Without a list, the caller vouched for the project itself.
                     approved: item && config.approvedProjectItems && { item, ids: [...hookCode(config.workdir, d.command).keys()], now: new Map() },
                 });

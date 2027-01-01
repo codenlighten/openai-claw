@@ -18,6 +18,7 @@ import { startTui } from "./ui/tui/index.js";
 import { saveSession } from "./session.js";
 import { loadMcpServerSpecs, startMcpServers, disconnectAll, getConnectedServers } from "./mcp/index.js";
 import { prepareUserMessage } from "./input.js";
+import { sandboxProblem } from "./sandbox.js";
 import { HookRunner } from "./hooks/index.js";
 import { loadTodos } from "./tools/todo.js";
 import { resolveProjectTrust, runTrustCommand } from "./trust.js";
@@ -79,6 +80,7 @@ async function main() {
         default: false,
         describe: "Run with permissionMode=bypassPermissions for this session",
     })
+        .option("sandbox", { type: "boolean", describe: "Hide credentials and other projects from the commands the model runs (Linux, needs bubblewrap)" })
         .option("tui", { type: "boolean", default: true, describe: "Use the ink TUI (default). --no-tui falls back to readline." })
         .help()
         .parseAsync();
@@ -88,12 +90,22 @@ async function main() {
             ...(argv.model ? { model: argv.model } : {}),
             ...(argv.workdir ? { workdir: argv.workdir } : {}),
             ...(argv.mode ? { permissionMode: argv.mode } : {}),
+            ...(argv.sandbox !== undefined ? { sandbox: argv.sandbox } : {}),
             ...(argv["dangerously-skip-permissions"] ? { permissionMode: "bypassPermissions" } : {}),
         });
     }
     catch (e) {
         console.error(chalk.red(e.message));
         process.exit(1);
+    }
+    if (config.sandbox) {
+        const why = sandboxProblem(config);
+        if (why) {
+            console.error(chalk.red(`The sandbox is on, but ${why}.`));
+            console.error("To work without it this time, start claw with --no-sandbox.");
+            process.exit(1);
+        }
+        console.error(chalk.dim("[sandbox] on: commands do not see credentials or other projects"));
     }
     const trust = await resolveProjectTrust(config, { interactive: !!process.stdin.isTTY });
     config.trustProjectDefinitions = trust.trustDefinitions;

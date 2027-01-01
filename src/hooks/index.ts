@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import type { ClawConfig } from "../config.js";
 import { coversCode, hookCode, hookItem, type ProjectItem } from "../project-items.js";
 import { isApprovedItem, storedApproval } from "../trust.js";
+import { commandEnv } from "../env.js";
 import { visibleText } from "../permissions/index.js";
 
 const EVENTS = [
@@ -27,6 +28,8 @@ interface HookDefinition {
   event: HookEvent;
   matcher?: string; // regex string matched against tool name (for PreToolUse/PostToolUse)
   command: string;
+  /** From the project's settings, not the user's. */
+  project: boolean;
   /** For a project's hook: its trust item, the code it ran when approved, and the code it runs now. */
   approved?: { item: ProjectItem; ids: string[]; now: Map<string, string> };
 }
@@ -76,6 +79,8 @@ export class HookRunner {
         encoding: "utf8",
         timeout: 30_000,
         cwd: this.config.workdir,
+        // The user's own hooks are theirs to equip; a project's get no claw keys.
+        env: h.project ? commandEnv() : process.env,
       });
       // No exit status: it timed out, was killed or never started. A guard that
       // could not finish has not said yes.
@@ -177,6 +182,7 @@ function loadHooks(config: ClawConfig, includeProject: boolean): HookDefinition[
           event: event as HookEvent,
           matcher: d.matcher,
           command: d.command,
+          project: s === projectSettings,
           // Without a list, the caller vouched for the project itself.
           approved: item && config.approvedProjectItems && { item, ids: [...hookCode(config.workdir, d.command).keys()], now: new Map() },
         });

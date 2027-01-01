@@ -3,7 +3,7 @@ import type { ClawConfig } from "../config.js";
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";
 import { editTool } from "./edit.js";
-import { bashTool } from "./bash.js";
+import { bashTool, sandboxedBashTool } from "./bash.js";
 import { grepTool } from "./grep.js";
 import { globTool } from "./glob.js";
 import { lsTool } from "./ls.js";
@@ -25,7 +25,7 @@ export function getAllTools(config?: ClawConfig): Tool[] {
     readTool,
     writeTool,
     editTool,
-    bashTool,
+    config?.sandbox ? sandboxedBashTool : bashTool,
     bashOutputTool,
     killShellTool,
     grepTool,
@@ -39,12 +39,12 @@ export function getAllTools(config?: ClawConfig): Tool[] {
   ];
 }
 
-export function getSubagentTools(kind: "general-purpose" | "explore"): Tool[] {
+export function getSubagentTools(kind: "general-purpose" | "explore", config?: ClawConfig): Tool[] {
   if (kind === "explore") {
     return [readTool, grepTool, globTool, lsTool, semanticTool, webFetchTool, webSearchTool];
   }
   // Own todo list, not the parent's — see createSubagentTodoTool.
-  return getAllTools()
+  return getAllTools(config)
     .filter((t) => t.name !== "Task" && t.name !== "TodoWrite")
     .concat(createSubagentTodoTool());
 }

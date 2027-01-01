@@ -50,6 +50,8 @@ export function loadConfig(overrides = {}) {
         permissionMode: userSettings.permissionMode ?? DEFAULTS.permissionMode,
         allowedTools: [...(userSettings.allowedTools ?? [])],
         deniedTools: [...(userSettings.deniedTools ?? []), ...(projectSettings.deniedTools ?? [])],
+        // From the user only. A project must not decide how it is contained.
+        sandbox: userSettings.sandbox === true,
         maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
         maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
         models: { ...DEFAULTS.models, ...(userSettings.models ?? {}), ...(projectSettings.models ?? {}) },

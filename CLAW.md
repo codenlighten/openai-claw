@@ -60,6 +60,7 @@ Always run `npm run typecheck` and `npm test` before reporting completion of any
 - **Trust is given to content, not to a path.** Anything a project can use to run code, instruct the model or loosen permissions must be listed by `src/project-items.ts`, or a `git pull` can change it unseen. Definitions read later in the session go through `readApprovedFile`.
 - **Every transcript message goes through `Agent.append()` or `Agent.pushUser()`.** They hand it to the recorder, which signs it. A message pushed any other way makes an honest session fail its audit.
 - **Code that a hook or MCP server runs is part of its trust.** `src/hook-files.ts` finds the files a command names; in doubt it includes one. Anything that loads project hooks or servers checks each against `config.approvedProjectItems`. `HookRunner` compares the code again before every run, so share one runner per session: it remembers what the hooks changed themselves.
+- **Commands for the model start through `shellCommand()` in `src/sandbox.ts`.** It applies the sandbox and throws when it cannot. Never fall back to a plain `spawn`.
 - **Anything that runs tools gets the parent's hooks.** A `PreToolUse` guard that a subagent does not pass through can be avoided by delegating.
 - **Project instructions come from `config.projectInstructions`, set by the trust gate.** Never read `CLAUDE.md`/`CLAW.md` from disk when building a prompt.
 - **Secret file names live in `src/secrets.ts`.** Read, Grep, the semantic index and worktree diffs all use that list.

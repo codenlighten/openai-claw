@@ -14,16 +14,16 @@ function nextShellId() {
     return `sh_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`;
 }
 /** Spawn a background shell. Caller is responsible for messaging the agent. */
-export function spawnBackgroundShell(config, command) {
+export function spawnBackgroundShell(config, command, start) {
     const dir = shellsDir(config);
     const id = nextShellId();
     const logFile = path.join(dir, `${id}.log`);
     const out = fs.openSync(logFile, "w");
     let child;
     try {
-        child = spawn("bash", ["-c", command], {
+        child = spawn(start.file, start.args, {
             cwd: config.workdir,
-            env: process.env,
+            env: start.env,
             stdio: ["ignore", out, out],
             detached: true,
         });
@@ -116,11 +116,17 @@ export const killShellTool = {
             return err(`Unknown shell_id: ${input.shell_id}`);
         if (shell.status !== "running")
             return ok(`Shell ${shell.id} already ${shell.status}.`);
+        if (shell.pid <= 0)
+            return err(`Shell ${shell.id} never started.`);
         try {
-            shell.child.kill("SIGTERM");
+            // The whole group: what the shell started would otherwise live on.
+            process.kill(-shell.pid, "SIGTERM");
             setTimeout(() => {
-                if (shell.status === "running")
-                    shell.child.kill("SIGKILL");
+                try {
+                    if (shell.status === "running")
+                        process.kill(-shell.pid, "SIGKILL");
+                }
+                catch { } // gone in the meantime
             }, 2000);
             return ok(`Sent SIGTERM to shell ${shell.id}.`);
         }

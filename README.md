@@ -231,6 +231,7 @@ Optional environment overrides:
 | `OPENAI_BASE_URL` | Alternative API base (Azure, vLLM, OpenRouter, …) |
 | `OPENAI_CLAW_SEARCH_PROVIDER` | `duckduckgo` (default) or `tavily` |
 | `TAVILY_API_KEY` | API key for Tavily web search |
+| `OPENAI_CLAW_ENV_PASSTHROUGH` | Names claw would withhold from commands, such as `OPENAI_API_KEY`, that they should get (comma-separated) |
 | `OPENAI_CLAW_MCP_ENV_PASSTHROUGH` | Extra env var names to expose to MCP servers (comma-separated) |
 | `OPENAI_CLAW_STRICT_TOOLS` | Set to `0` to disable strict-mode tool schemas |
 
@@ -245,6 +246,12 @@ What the sandbox actually is, so you can judge it:
 - **Tool permissions.** Rules match a *key*: `Read`, `Bash(npm:*)`, `WebFetch(example.com)`. A reusable `Bash(x:*)` key is minted only for a command line that claw can read in full and that runs one plainly-named program. Chains, substitutions, redirections, `VAR=… cmd`, wrappers such as `env`, `sudo` and `bash -c`, and anything it cannot parse are keyed to that exact command and prompt again when they change. The program's path is part of the key, so approving `git` does not approve `./git`.
 - **Deny rules are a guardrail, not a sandbox.** `Bash(rm:*)` is tested against every program a command line visibly starts, including inside `bash -c '…'`, `$( )`, `xargs` and `find -exec`. If a line cannot be read in full, a blanket `Bash` allow does not cover it while `Bash(…)` deny rules exist: claw asks, and a run with nobody to ask refuses. A script, a Makefile or `python -c` can still run a denied program.
 - **WebFetch approval is per host.** A redirect to a different host is reported to the model, not followed, so it needs its own approval.
+- **`--sandbox` hides credentials from commands (Linux, off by default).** An approved command can normally read whatever you can. With `--sandbox`, or `"sandbox": true` in `~/.openai-claw/settings.json`, it runs under [bubblewrap](https://github.com/containers/bubblewrap) and does not see `.env` files and keys in the project, folders such as `~/.ssh` and `~/.aws`, the logins of `gh`, Docker and cloud tools, variables named like a token or password, or your other projects. A command that needs one of these can ask with `with_secrets`; you approve each such command, and no `Bash` rule or permission mode does it for you.
+  - It does not cover files that git tracks, git history, `node_modules`, secrets in files with ordinary names, or places outside your home folder. It does not limit the network, your SSH agent, or what a command changes. Hooks, MCP servers and `!` commands run outside it.
+  - Inside it, `git add` stops at a secret file that git does not ignore, and processes started with `&` end with the command; use a background shell.
+  - To show a command another folder, allow claw to read it: `"allowedTools": ["Read(/path/to/folder/**)"]`.
+  - If it cannot work, claw says why and does not start. Ubuntu 24.04 blocks bubblewrap by default.
+- **Commands do not get claw's keys.** Shell commands, background shells and project hooks run without `OPENAI_API_KEY`, `TAVILY_API_KEY` and anything claw read from a `.env` file. If your tests need one of these, name it in `OPENAI_CLAW_ENV_PASSTHROUGH`. Other variables of your shell are passed on. This stops accidents, not a command that looks for the key: it can still read `.env` or, if you exported the key in your shell, claw's own process. Your own hooks and `!` commands get the full environment.
 - **MCP subprocesses get a filtered environment.** Only what a server needs to run (`PATH`, `HOME`, locale, …) plus whatever its own `env` block declares. `OPENAI_API_KEY` and everything else in your shell is withheld; widen it deliberately with `OPENAI_CLAW_MCP_ENV_PASSTHROUGH`.
 - **File access stops at the project.** Read, LS, Grep and Glob work freely inside the working directory and claw's own memory, skills, agents and plugins. Anywhere else asks first, in every mode except `bypassPermissions`, and links are followed to where they really lead. Writes outside the project, into `.git/` or into `.claw/` always ask, even with `acceptEdits` or a bare `Write` rule, because those files can run commands later.
 - **Secret files ask, wherever they are.** Reading `.env`, private keys, `.npmrc`, `credentials.json` and similar names asks for that exact file, also inside the project and also when a folder rule covers it. Grep skips them and the semantic index leaves them out. This goes by file name, so a password in `config.ts` is not noticed.
@@ -353,7 +360,8 @@ packages/openai-claw-verify/   audit-side verifier (separately published)
 | 0.11.0 | Full transcript audit | the audit covers tool output, message order and the system prompt; messages from slash commands are signed |
 | 0.11.1 | Trust fix | hooks of a project you did not trust no longer run in the interactive modes |
 | 0.12.0 | Trusted scripts | trust covers the scripts that hooks and MCP servers run; both run in the project folder |
-| **0.13.0** | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
+| 0.13.0 | Hooks hold | subagents obey your hooks; a project hook whose code changed does not run until you review it; guard hooks that cannot finish block |
+| **0.14.0** | Secrets stay out | commands no longer get claw's API keys; `--sandbox` hides credentials and other projects from them (Linux) |
 | next | Automation | auto-anchor batching, anchor-on-save, retry queue, configurable calendars |
 | later | SmartLedger Interop | GDAF envelope wrapping, ChainSimple alternate anchor, Legal Token Protocol metadata, optional BSV publication |
 

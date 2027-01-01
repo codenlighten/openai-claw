@@ -57,7 +57,15 @@ export class PermissionManager {
     input: unknown,
     meta?: PermissionMeta
   ): Promise<PermissionDecision> {
-    if (this.config.permissionMode === "bypassPermissions") return { allow: true };
+    // Leaving the sandbox is its own decision. No general Bash rule and no mode
+    // makes it, or an injected prompt would only have to ask.
+    const secretsKey = this.config.sandbox && toolName === "Bash" && (input as any)?.with_secrets === true ? `BashWithSecrets(${exactKey(String((input as any).command))})` : null;
+    const secretsAllowed = () => this.allowRules().includes(secretsKey!);
+
+    if (this.config.permissionMode === "bypassPermissions") {
+      if (secretsKey === null || secretsAllowed()) return { allow: true };
+      return { allow: false, reason: "with_secrets needs the user's approval, and permission prompts are off" };
+    }
 
     if (meta?.access) {
       if (matchesAny(toolName, this.config.deniedTools)) {
@@ -84,6 +92,11 @@ export class PermissionManager {
       if (matchesAny(candidate, this.config.deniedTools)) {
         return { allow: false, reason: `denied by config (${candidate})` };
       }
+    }
+    if (secretsKey !== null) {
+      if (secretsAllowed()) return { allow: true };
+      if (this.config.permissionMode === "plan") return { allow: false, reason: "plan mode — propose changes instead of executing them" };
+      return this.ask({ tool: toolName, key: secretsKey, input, note: "Runs outside the sandbox: it can read your keys, .env files and other projects." }, secretsAllowed);
     }
     // With per-command deny rules in force, a command line that could not be
     // read in full may hide a denied one. A blanket "Bash" allow is not enough
@@ -210,10 +223,13 @@ function describeBash(command: string): PermissionKeys {
   const segmentKeys = commands.map((c) => `Bash(${c}:*)`);
   if (reusableWord !== null) return { key: `Bash(${reusableWord}:*)`, segmentKeys, opaque };
 
+  return { key: `Bash(chain:${exactKey(command)})`, segmentKeys, opaque };
+}
+
+/** Readable text that stands for this one command. */
+function exactKey(command: string): string {
   const readable = command.replace(/\s+/g, " ").trim().slice(0, MAX_CHAIN_KEY_LEN);
-  const suffix =
-    readable === command ? "" : ` #sha256:${createHash("sha256").update(command, "utf8").digest("hex")}`;
-  return { key: `Bash(chain:${readable}${suffix})`, segmentKeys, opaque };
+  return readable === command ? command : `${readable} #sha256:${createHash("sha256").update(command, "utf8").digest("hex")}`;
 }
 
 // Permission rule syntax accepted by matchesAny:

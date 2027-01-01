@@ -25,6 +25,8 @@ export interface ClawConfig {
   permissionMode: "ask" | "acceptEdits" | "bypassPermissions" | "plan";
   allowedTools: string[];
   deniedTools: string[];
+  /** Hide credentials from the commands the model runs: see sandbox.ts. */
+  sandbox?: boolean;
   workdir: string;
   homeDir: string;
   projectDir: string;
@@ -119,6 +121,8 @@ export function loadConfig(overrides: Partial<ClawConfig> = {}): ClawConfig {
     permissionMode: userSettings.permissionMode ?? DEFAULTS.permissionMode,
     allowedTools: [...(userSettings.allowedTools ?? [])],
     deniedTools: [...(userSettings.deniedTools ?? []), ...(projectSettings.deniedTools ?? [])],
+    // From the user only. A project must not decide how it is contained.
+    sandbox: userSettings.sandbox === true,
     maxTurns: projectSettings.maxTurns ?? userSettings.maxTurns ?? DEFAULTS.maxTurns,
     maxToolResultChars: projectSettings.maxToolResultChars ?? userSettings.maxToolResultChars ?? DEFAULTS.maxToolResultChars,
     models: { ...DEFAULTS.models, ...(userSettings.models ?? {}), ...(projectSettings.models ?? {}) },

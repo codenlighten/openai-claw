@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { ok, err } from "./types.js";
+import { shellCommand } from "../sandbox.js";
 import { spawnBackgroundShell } from "./shell.js";
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
@@ -20,16 +21,23 @@ export const bashTool = {
         required: ["command"],
     },
     async run(input, ctx) {
+        let start;
+        try {
+            start = shellCommand(ctx.config, input.command, { withSecrets: input.with_secrets === true, background: input.run_in_background === true });
+        }
+        catch (e) {
+            return err(`Command not run: ${e?.message ?? String(e)}`);
+        }
         if (input.run_in_background) {
-            const shell = spawnBackgroundShell(ctx.config, input.command);
+            const shell = spawnBackgroundShell(ctx.config, input.command, start);
             return ok(`Started background shell ${shell.id} (pid ${shell.pid}).\nUse BashOutput(shell_id="${shell.id}") to poll, KillShell to stop.`);
         }
         const timeout = Math.min(input.timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
         const cwd = ctx.config.workdir;
         return new Promise((resolve) => {
-            const child = spawn("bash", ["-c", input.command], {
+            const child = spawn(start.file, start.args, {
                 cwd,
-                env: process.env,
+                env: start.env,
                 stdio: ["ignore", "pipe", "pipe"],
             });
             let stdout = "";
@@ -98,5 +106,17 @@ export const bashTool = {
         });
     },
     preview: (input) => `Bash: ${input.command.split("\n")[0].slice(0, 100)}`,
+};
+/** With the sandbox on, the model needs to know what it cannot see and how to ask. */
+export const sandboxedBashTool = {
+    ...bashTool,
+    description: `${bashTool.description} Commands run in a sandbox: credentials (.env files and private keys that git does not track, logins of gh, docker and cloud tools) and folders of other projects are hidden, and processes started with & end with the command. If a command fails because it needs one of these, run it again with with_secrets=true; the user is asked each time. Do not use it otherwise.`,
+    parameters: {
+        ...bashTool.parameters,
+        properties: {
+            ...bashTool.parameters.properties,
+            with_secrets: { type: "boolean", description: "Run outside the sandbox, for a command that needs credentials. The user must approve it." },
+        },
+    },
 };
 //# sourceMappingURL=bash.js.map

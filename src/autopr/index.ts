@@ -9,6 +9,7 @@ import { runSubagent } from "../subagent.js";
 import { HookRunner } from "../hooks/index.js";
 import { resolveProjectTrust, sameProjectItems } from "../trust.js";
 import { saveSession } from "../session.js";
+import { commandEnv } from "../env.js";
 import type { ClawConfig } from "../config.js";
 
 function hasGh(): boolean {
@@ -185,14 +186,15 @@ export async function runAutoPr(
   }
 
   const commitMsg = buildCommitMessage(task, summary);
-  const commit = spawnSync("git", ["commit", "-m", commitMsg], { cwd: wtDir, encoding: "utf8" });
+  // Git hooks may run what the agent just wrote.
+  const commit = spawnSync("git", ["commit", "-m", commitMsg], { cwd: wtDir, encoding: "utf8", env: commandEnv() });
   if (commit.status !== 0) {
     console.error(chalk.red(`git commit failed: ${commit.stderr || commit.stdout}`));
     console.error(chalk.dim(`worktree left at ${wtDir}`));
     return false;
   }
 
-  const push = spawnSync("git", ["push", "-u", "origin", branch], { cwd: wtDir, encoding: "utf8" });
+  const push = spawnSync("git", ["push", "-u", "origin", branch], { cwd: wtDir, encoding: "utf8", env: commandEnv() });
   if (push.status !== 0) {
     console.error(chalk.red(`git push failed: ${push.stderr || push.stdout}`));
     console.error(chalk.dim(`worktree left at ${wtDir} — the commit is safe on ${branch}`));

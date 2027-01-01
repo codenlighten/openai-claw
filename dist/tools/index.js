@@ -1,7 +1,7 @@
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";
 import { editTool } from "./edit.js";
-import { bashTool } from "./bash.js";
+import { bashTool, sandboxedBashTool } from "./bash.js";
 import { grepTool } from "./grep.js";
 import { globTool } from "./glob.js";
 import { lsTool } from "./ls.js";
@@ -22,7 +22,7 @@ export function getAllTools(config) {
         readTool,
         writeTool,
         editTool,
-        bashTool,
+        config?.sandbox ? sandboxedBashTool : bashTool,
         bashOutputTool,
         killShellTool,
         grepTool,
@@ -35,12 +35,12 @@ export function getAllTools(config) {
         todoWriteTool,
     ];
 }
-export function getSubagentTools(kind) {
+export function getSubagentTools(kind, config) {
     if (kind === "explore") {
         return [readTool, grepTool, globTool, lsTool, semanticTool, webFetchTool, webSearchTool];
     }
     // Own todo list, not the parent's — see createSubagentTodoTool.
-    return getAllTools()
+    return getAllTools(config)
         .filter((t) => t.name !== "Task" && t.name !== "TodoWrite")
         .concat(createSubagentTodoTool());
 }
